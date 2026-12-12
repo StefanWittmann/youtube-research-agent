@@ -1,0 +1,13 @@
+# Nur pyproject.toml, uv.lock und ytagent/ gehören ins Image. Geheimnisse und Daten nie.
+.env
+.env.*
+data/
+intern/
+handoffs/
+.git/
+.venv/
+**/__pycache__/
+.pytest_cache/
+tests/
+docs/
+*.md
