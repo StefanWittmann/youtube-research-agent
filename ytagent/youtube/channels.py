@@ -7,6 +7,7 @@ Ablage unter data/beobachtung/uploads/<Tag>_<Kanal>.json; am selben Tag (Pazifik
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import requests
@@ -59,3 +60,42 @@ def uploads(guard: LimitGuard, channel_id: str, session: requests.Session) -> li
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         tmp.replace(f)
     return [i["contentDetails"]["videoId"] for i in data.get("items", []) if i.get("contentDetails", {}).get("videoId")]
+
+
+def handle_of(text: str) -> str:
+    """„@name“, „name“ oder eine Kanal-Adresse wie https://www.youtube.com/@name/videos -> „@name“."""
+    m = re.search(r"@([\w.\-]+)", text.strip())
+    name = m.group(1) if m else text.strip().strip("/")
+    if not re.fullmatch(r"[\w.\-]{3,30}", name):
+        raise ValueError(f"Kein gültiger Handle: {text!r}")
+    return "@" + name
+
+
+def add_channel(guard: LimitGuard, text: str, language: str, session: requests.Session) -> tuple[dict, bool]:
+    """Trägt einen Kanal über seinen Handle in die Kanalliste ein: channels.list mit forHandle, 1 Einheit.
+
+    Gibt den Eintrag zurück und ob er neu ist. Steht der Handle schon in der Liste, wird nichts abgerufen."""
+    handle = handle_of(text)
+    f = folder(guard) / LIST_FILE
+    data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"kanaele": []}
+    entries = data.setdefault("kanaele", [])
+    for c in entries:
+        if str(c.get("handle", "")).lower() == handle.lower():
+            return c, False
+    items = api_get("channels", {"part": "snippet", "forHandle": handle}, guard, session).get("items", [])
+    if not items:
+        raise ValueError(f"YouTube kennt keinen Kanal mit dem Handle {handle}.")
+    cid = items[0]["id"]
+    for c in entries:
+        if c.get("id") == cid:
+            c.setdefault("handle", handle)
+            entry, new = c, False
+            break
+    else:
+        entry, new = {"id": cid, "name": items[0].get("snippet", {}).get("title", handle), "sprache": language,
+                      "handle": handle}, True
+        entries.append(entry)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(f)
+    return entry, new

@@ -15,6 +15,7 @@ import statistics
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -38,6 +39,12 @@ class WatchCriteria:
     baseline_min_videos: int = 5  # weniger ältere Videos: kein Normalwert
     min_comments: int = 20  # Ausreißer nur mit so vielen Kommentaren: kleine Kanäle mit niedrigem Median, aber
     # ohne Resonanz, sollen nicht oben stehen (erster Lauf: 49-fach bei den Aufrufen, kaum Kommentare)
+
+
+def latest(root: Path) -> ChannelWatch | None:
+    """Der letzte Beobachtungslauf aus der Ablage (Dateinamen tragen die Zeit, also reicht Sortieren)."""
+    files = sorted((root / ch.FOLDER).glob("lauf_*.json"))
+    return ChannelWatch.model_validate_json(files[-1].read_text(encoding="utf-8")) if files else None
 
 
 def estimate(guard: LimitGuard, channels: list[dict]) -> dict:

@@ -11,11 +11,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .beobachtung import WatchCriteria, run_watch
 from .schemas import Analysis, Answered, ChannelWatch, TrendTopic, WatchedVideo
 from .store import Store
+from .youtube.channels import FOLDER
 from .youtube.limits import IpBlocked, LimitGuard, QuotaExceeded, QuotaStop
 
 Progress = Callable[[str], None]
@@ -111,6 +113,14 @@ def render(watch: ChannelWatch, done: list[Evaluated], day: str, stopped: str = 
     if watch.failed:
         lines += ["Nicht abrufbar: " + "; ".join(watch.failed) + ".", ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def latest_digest(root: Path) -> tuple[str, str] | None:
+    """Tag und Text der letzten Übersicht aus der Ablage, oder None."""
+    files = sorted((root / FOLDER).glob("nacht_*.md"))
+    if not files:
+        return None
+    return files[-1].stem.removeprefix("nacht_"), files[-1].read_text(encoding="utf-8")
 
 
 def digest_file(guard: LimitGuard):
