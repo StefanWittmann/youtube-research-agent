@@ -253,8 +253,12 @@ class WatchedVideo(BaseModel):
     age_days: float = 0.0
     view_count: int = 0
     comment_count: int = 0
-    views_factor: float = 0.0  # Aufrufe geteilt durch den Median des Kanals
-    comments_factor: float = 0.0
+    views_factor: float | None = 0.0  # Aufrufe geteilt durch den Median des Kanals
+    comments_factor: float | None = 0.0  # None: Median des Kanals ist 0, es gibt keinen Normalwert
+
+    def best_factor(self) -> float:
+        """Der höhere der beiden Faktoren; ein fehlender zählt nicht."""
+        return max((f for f in (self.views_factor, self.comments_factor) if f is not None), default=0.0)
 
 
 class TrendTopic(BaseModel):

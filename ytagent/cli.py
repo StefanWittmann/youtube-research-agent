@@ -211,7 +211,8 @@ def cmd_beobachten(store: Store, settings: Settings, a: argparse.Namespace, ask=
         print(f"\n{t.title}  ({t.videos} Videos, {t.channels} Kanäle, bis {t.best_factor:g}-fach, {t.comments} Kommentare)")
         for vid in t.video_ids:
             v = by_id[vid]
-            print(f"  {v.views_factor:5.1f}x Aufr. {v.comments_factor:5.1f}x Komm. {v.age_days:4.0f} T  "
+            fach = ["    – " if f is None else f"{f:5.1f}x" for f in (v.views_factor, v.comments_factor)]
+            print(f"  {fach[0]} Aufr. {fach[1]} Komm. {v.age_days:4.0f} T  "
                   f"https://www.youtube.com/watch?v={v.id}  {v.channel}: {v.title}")
     if not r.topics:
         print("Kein Video läuft gerade deutlich besser als sonst.")

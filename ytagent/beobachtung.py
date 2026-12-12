@@ -70,10 +70,10 @@ def outliers(videos: list[WatchedVideo], c: WatchCriteria) -> tuple[list[Watched
         if v.age_days > c.new_days or v.comment_count < c.min_comments:
             continue
         v = v.model_copy(update={
-            "views_factor": round(v.view_count / med_views, 2) if med_views else 0.0,
-            "comments_factor": round(v.comment_count / med_comments, 2) if med_comments else 0.0,
+            "views_factor": round(v.view_count / med_views, 2) if med_views else None,
+            "comments_factor": round(v.comment_count / med_comments, 2) if med_comments else None,
         })
-        if max(v.views_factor, v.comments_factor) >= c.factor:
+        if v.best_factor() >= c.factor:
             out.append(v)
     return out, True
 
@@ -86,7 +86,7 @@ def topics(found: list[WatchedVideo], groups: list[tuple[str, list[int]]] | None
         vs = [found[i] for i in idx]
         out.append(TrendTopic(title=title, video_ids=[v.id for v in vs], videos=len(vs),
                               channels=len({v.channel_id for v in vs}),
-                              best_factor=max(max(v.views_factor, v.comments_factor) for v in vs),
+                              best_factor=max(v.best_factor() for v in vs),
                               comments=sum(v.comment_count for v in vs)))
     return sorted(out, key=lambda t: (-t.channels, -t.best_factor))
 
@@ -122,7 +122,7 @@ def run_watch(guard: LimitGuard, criteria: WatchCriteria = WatchCriteria(), mode
         if c["id"] in per_channel and not ok:
             no_baseline.append(c.get("name", c["id"]))
         found += out
-    found.sort(key=lambda v: -max(v.views_factor, v.comments_factor))
+    found.sort(key=lambda v: -v.best_factor())
 
     groups: list[tuple[str, list[int]]] | None = []
     if found:

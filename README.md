@@ -134,7 +134,7 @@ uv run ytagent beobachten            # --tage 14, --faktor 2, --min-kommentare 2
 |---|---|---|
 | neueste 50 Uploads je Kanal (`playlistItems.list`) | YouTube | 1 Einheit je Kanal |
 | Aufrufe, Kommentare, Dauer (`videos.list`) | YouTube | 1 Einheit je 50 Videos |
-| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren und ab 20 Kommentaren; Shorts zählen nicht | Code | – |
+| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren und ab 20 Kommentaren; ist ein Median 0, gibt es für diese Zahl keinen Faktor; Shorts zählen nicht | Code | – |
 | Titel der Ausreißer zu Themen bündeln | Themen-Agent | Modell |
 | je Thema Videos, Kanäle, bester Faktor, Kommentare; Themen mit mehr Kanälen zuerst | Code | – |
 

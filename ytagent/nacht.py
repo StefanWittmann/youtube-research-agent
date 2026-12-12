@@ -52,8 +52,12 @@ def _n(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+def _fach(f: float | None, what: str) -> str:
+    return f"{what} ohne Normalwert" if f is None else f"{f:g}-fach {what}"
+
+
 def _factor(v: WatchedVideo) -> str:
-    return f"{v.views_factor:g}-fach Aufrufe, {v.comments_factor:g}-fach Kommentare, {v.age_days:.0f} Tage alt"
+    return f"{_fach(v.views_factor, 'Aufrufe')}, {_fach(v.comments_factor, 'Kommentare')}, {v.age_days:.0f} Tage alt"
 
 
 def render(watch: ChannelWatch, done: list[Evaluated], day: str, stopped: str = "") -> str:

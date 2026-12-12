@@ -174,6 +174,20 @@ def test_mehr_kanaele_zuerst():
     assert [x.title for x in t] == ["zwei Kanäle", "einzeln stark"]
 
 
+def test_median_null_kein_normalwert():
+    """Kanal ohne Kommentare in den älteren Videos: kein Kommentar-Faktor statt „0-fach“, die Aufrufe entscheiden."""
+    from ytagent import nacht
+
+    now = NOW
+    old = [beobachtung.watched(f"a{i}", item(f"a{i}", "UC1", days=30 + i, views=800, comments=0), now) for i in range(5)]
+    new = beobachtung.watched("n1", item("n1", "UC1", days=1, views=40_000, comments=24), now)
+    out, ok = beobachtung.outliers(old + [new], beobachtung.WatchCriteria())
+    assert ok and [v.id for v in out] == ["n1"]
+    assert out[0].views_factor == 50.0 and out[0].comments_factor is None
+    assert out[0].best_factor() == 50.0
+    assert nacht._factor(out[0]) == "50-fach Aufrufe, Kommentare ohne Normalwert, 1 Tage alt"
+
+
 def test_kanalliste_pruefen(store):
     (store.root / "beobachtung" / "kanaele.json").write_text(json.dumps({"kanaele": [{"id": "PLfalsch"}]}))
     with pytest.raises(ValueError):
