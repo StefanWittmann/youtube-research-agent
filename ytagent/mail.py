@@ -176,11 +176,7 @@ def _log(store: Store, vid: str, to: str, error: str = "") -> None:
         f.write(json.dumps(line, ensure_ascii=False) + "\n")
 
 
-def send_report(store: Store, vid: str, settings: Settings, smtp: Callable[..., Any] | None = None) -> str:
-    """Sendet den Bericht an MAIL_TO und gibt die Empfänger-Adresse zurück. smtp nimmt in Tests eine Attrappe."""
-    if miss := missing(settings):
-        raise MailError("Mail-Versand ist nicht eingerichtet, es fehlt: " + ", ".join(miss))
-    message = build(store, vid, settings)
+def _send(store: Store, message: EmailMessage, log_id: str, settings: Settings, smtp: Callable[..., Any] | None) -> str:
     try:
         with (smtp or smtplib.SMTP)(settings.mail_host, settings.mail_port, timeout=60) as server:
             server.starttls()
@@ -188,7 +184,28 @@ def send_report(store: Store, vid: str, settings: Settings, smtp: Callable[..., 
             server.send_message(message)
     except (smtplib.SMTPException, OSError) as e:
         error = f"{type(e).__name__}: {e}"[:300].replace(settings.mail_password, "***")
-        _log(store, vid, settings.mail_to, error)
+        _log(store, log_id, settings.mail_to, error)
         raise MailError(f"Mail-Server meldet einen Fehler: {error}") from None
-    _log(store, vid, settings.mail_to)
+    _log(store, log_id, settings.mail_to)
     return settings.mail_to
+
+
+def send_report(store: Store, vid: str, settings: Settings, smtp: Callable[..., Any] | None = None) -> str:
+    """Sendet den Bericht an MAIL_TO und gibt die Empfänger-Adresse zurück. smtp nimmt in Tests eine Attrappe."""
+    if miss := missing(settings):
+        raise MailError("Mail-Versand ist nicht eingerichtet, es fehlt: " + ", ".join(miss))
+    return _send(store, build(store, vid, settings), vid, settings, smtp)
+
+
+def send_digest(store: Store, subject: str, markdown: str, figures: list[tuple[str, int]], settings: Settings,
+                smtp: Callable[..., Any] | None = None, log_id: str = "nacht") -> str:
+    """Sendet eine Übersicht (z. B. die Themen der Nacht) als HTML mit Zahlen-Kästen und als reinen Text."""
+    if miss := missing(settings):
+        raise MailError("Mail-Versand ist nicht eingerichtet, es fehlt: " + ", ".join(miss))
+    m = EmailMessage()
+    m["From"] = f"{settings.mail_from_name} <{settings.mail_user}>" if settings.mail_from_name else settings.mail_user
+    m["To"] = settings.mail_to
+    m["Subject"] = subject[:200]
+    m.set_content(markdown)
+    m.add_alternative(_page(subject, markdown, figures), subtype="html")
+    return _send(store, m, log_id, settings, smtp)

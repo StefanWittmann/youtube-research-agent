@@ -180,6 +180,102 @@ def cmd_suche(store: Store, settings: Settings, a: argparse.Namespace, ask=input
         print("Kein Video erfüllt alle Kriterien.")
 
 
+def cmd_beobachten(store: Store, settings: Settings, a: argparse.Namespace, ask=input,
+                   tty: bool | None = None) -> None:
+    """Kanal-Beobachtung: nennt die Kosten, fragt am Terminal nach, misst den Schwung und zeigt die Themen."""
+    from .beobachtung import WatchCriteria, estimate, run_watch
+    from .youtube.channels import load_channels
+
+    guard = LimitGuard(store, settings)
+    est = estimate(guard, load_channels(guard))
+    print(f"Kosten: bis zu {est['einheiten']} Einheiten (heute verbraucht {est['heute_verbraucht']} von "
+          f"{est['schwelle']}).")
+    tty = sys.stdin.isatty() if tty is None else tty
+    if est["einheiten"] and not a.ja:
+        if not tty:
+            raise SystemExit("Ohne Terminal beobachtet der Befehl nur mit --ja.")
+        if ask("Beobachtung starten? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            raise SystemExit("Nicht beobachtet.")
+    r = run_watch(guard, WatchCriteria(new_days=a.tage, factor=a.faktor, min_comments=a.min_kommentare), progress=print)
+    print(f"\nVerbraucht: {r.units} Einheiten. {r.channels} Kanäle, {r.videos_checked} Videos, "
+          f"{len(r.outliers)} Ausreißer (ab {r.factor:g}-fach, höchstens {r.new_days} Tage alt, ab {r.min_comments} "
+          "Kommentaren).")
+    if r.no_baseline:
+        print("Ohne Normalwert (zu wenig ältere Videos): " + ", ".join(r.no_baseline))
+    for f in r.failed:
+        print(f"Nicht abrufbar: {f}")
+    if not r.grouped:
+        print("Der Themen-Agent hat keine gültige Bündelung geliefert; jedes Video steht für sich.")
+    by_id = {v.id: v for v in r.outliers}
+    for t in r.topics:
+        print(f"\n{t.title}  ({t.videos} Videos, {t.channels} Kanäle, bis {t.best_factor:g}-fach, {t.comments} Kommentare)")
+        for vid in t.video_ids:
+            v = by_id[vid]
+            fach = ["    – " if f is None else f"{f:5.1f}x" for f in (v.views_factor, v.comments_factor)]
+            print(f"  {fach[0]} Aufr. {fach[1]} Komm. {v.age_days:4.0f} T  "
+                  f"https://www.youtube.com/watch?v={v.id}  {v.channel}: {v.title}")
+    if not r.topics:
+        print("Kein Video läuft gerade deutlich besser als sonst.")
+
+
+def cmd_nacht(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None,
+              probe=None, smtp=None) -> None:
+    """Nachtlauf: Beobachtung, Top-Themen auswerten, Übersicht; mailt ohne Terminal nach MAIL_AUTO."""
+    from . import mail
+    from .api.health import _model, model_ids
+    from .beobachtung import WatchCriteria, estimate
+    from .nacht import NightPlan, digest_file, figures, run_night
+    from .youtube.channels import load_channels
+
+    def log(**line) -> None:
+        from datetime import UTC, datetime
+
+        store.root.mkdir(parents=True, exist_ok=True)
+        with (store.root / "nacht.jsonl").open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"zeit": datetime.now(UTC).isoformat(timespec="seconds"), **line}, ensure_ascii=False) + "\n")
+
+    _, problem = _model(settings, probe or model_ids)
+    if problem:
+        log(ok=False, fehler=problem)
+        raise SystemExit(f"Nachtlauf nicht gestartet: {problem}")
+    guard = LimitGuard(store, settings)
+    if digest_file(guard).exists() and not a.erneut:  # YouTube-Tag (Pazifik) schon ausgewertet: keine zweite Mail
+        log(ok=True, uebersprungen="Übersicht für diesen Tag liegt schon vor")
+        print(f"Übersicht für diesen Tag liegt schon vor: {digest_file(guard)} (--erneut für einen neuen Lauf).")
+        return
+    est = estimate(guard, load_channels(guard))
+    tty = sys.stdin.isatty() if tty is None else tty
+    print(f"Beobachtung kostet bis zu {est['einheiten']} Einheiten, dazu die Auswertung von bis zu {a.themen} Videos "
+          f"(heute verbraucht {est['heute_verbraucht']} von {est['schwelle']}).")
+    if not a.ja:
+        if not tty:
+            raise SystemExit("Ohne Terminal läuft der Nachtlauf nur mit --ja.")
+        if ask("Nachtlauf starten? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            raise SystemExit("Nicht gestartet.")
+    plan = NightPlan(topics=a.themen, watch=WatchCriteria(min_comments=a.min_kommentare))
+    text, watch, done = run_night(store, guard, plan, progress=print)
+    print("\n" + text)
+    if a.no_mail:
+        send = False
+    elif a.mail:
+        send = True
+    elif tty:
+        send = mail.ready(settings) and ask("Übersicht per Mail senden? [j/N] ").strip().lower() in ("j", "ja")
+    else:
+        send = settings.mail_auto
+    sent, error = "", ""
+    if send:
+        try:
+            sent = mail.send_digest(store, f"Themen der Nacht: {watch.topics[0].title if watch.topics else 'nichts Neues'}",
+                                    text, figures(watch, done), settings, smtp=smtp)
+            print("Übersicht gemailt.")
+        except mail.MailError as e:
+            error = str(e)
+            print(f"Nicht gemailt: {e}")
+    log(ok=True, einheiten=watch.units, ausreisser=len(watch.outliers), themen=len(watch.topics),
+        ausgewertet=sum(1 for e in done if not e.error), gemailt=bool(sent), mail_fehler=error)
+
+
 def cmd_limits(store: Store, settings: Settings) -> None:
     out = {"youtube": LimitGuard(store, settings).status(), "neuverbindung": reconnect_status(store, settings)}
     print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
@@ -246,6 +342,18 @@ def main() -> None:
     q.add_argument("--tage", type=int, default=90, help="höchstens so alt (Vorgabe 90)")
     q.add_argument("--min-kommentare", type=int, default=20, help="mindestens so viele Kommentare (Vorgabe 20)")
     q.add_argument("--ja", action="store_true", help="ohne Rückfrage suchen")
+    b = sub.add_parser("beobachten", help="Kanal-Beobachtung: was läuft gerade besser als sonst? (2 Einheiten je Kanal, ruft das Modell)")
+    b.add_argument("--tage", type=int, default=14, help="als neu gilt, was höchstens so alt ist (Vorgabe 14)")
+    b.add_argument("--faktor", type=float, default=2.0, help="Ausreißer ab diesem Vielfachen des Kanal-Medians (Vorgabe 2)")
+    b.add_argument("--min-kommentare", type=int, default=20, help="Ausreißer nur ab so vielen Kommentaren (Vorgabe 20)")
+    b.add_argument("--ja", action="store_true", help="ohne Rückfrage beobachten")
+    n = sub.add_parser("nacht", help="Nachtlauf: Beobachtung, Top-Themen auswerten, Übersicht mailen (ruft das Modell)")
+    n.add_argument("--themen", type=int, default=3, help="so viele Themen bekommen ein ausgewertetes Video (Vorgabe 3)")
+    n.add_argument("--min-kommentare", type=int, default=20, help="Ausreißer nur ab so vielen Kommentaren (Vorgabe 20)")
+    n.add_argument("--ja", action="store_true", help="ohne Rückfrage starten (für den Zeitplan)")
+    n.add_argument("--mail", action="store_true", help="Übersicht ohne Rückfrage mailen")
+    n.add_argument("--no-mail", action="store_true", help="nicht mailen und nicht fragen")
+    n.add_argument("--erneut", action="store_true", help="auch wenn es für diesen Tag schon eine Übersicht gibt")
     g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
     g.add_argument("teil", choices=["einstellen", "pruefen"])
     s = sub.add_parser("serve", help="Backend starten (FastAPI, Chat OpenAI-kompatibel unter /v1)")
@@ -267,6 +375,10 @@ def main() -> None:
     try:
         if a.cmd == "suche":
             return cmd_suche(store, settings, a)
+        if a.cmd == "beobachten":
+            return cmd_beobachten(store, settings, a)
+        if a.cmd == "nacht":
+            return cmd_nacht(store, settings, a)
         COMMANDS[a.cmd](video_id(a.url), store, settings, a)
     except QuotaStop as e:
         raise SystemExit(f"Angehalten, eigene Budget-Schwelle erreicht: {e}")
