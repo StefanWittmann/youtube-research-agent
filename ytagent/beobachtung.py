@@ -36,6 +36,8 @@ class WatchCriteria:
     baseline_min_days: int = 14  # Normalwert aus Videos, die mindestens so alt sind ...
     baseline_max_days: int = 365  # ... und höchstens so alt
     baseline_min_videos: int = 5  # weniger ältere Videos: kein Normalwert
+    min_comments: int = 20  # Ausreißer nur mit so vielen Kommentaren: kleine Kanäle mit niedrigem Median, aber
+    # ohne Resonanz, sollen nicht oben stehen (erster Lauf: 49-fach bei den Aufrufen, kaum Kommentare)
 
 
 def estimate(guard: LimitGuard, channels: list[dict]) -> dict:
@@ -65,7 +67,7 @@ def outliers(videos: list[WatchedVideo], c: WatchCriteria) -> tuple[list[Watched
     med_comments = statistics.median(v.comment_count for v in base)
     out = []
     for v in long:
-        if v.age_days > c.new_days:
+        if v.age_days > c.new_days or v.comment_count < c.min_comments:
             continue
         v = v.model_copy(update={
             "views_factor": round(v.view_count / med_views, 2) if med_views else 0.0,
@@ -131,7 +133,7 @@ def run_watch(guard: LimitGuard, criteria: WatchCriteria = WatchCriteria(), mode
 
     result = ChannelWatch(
         channels=len(channels), units=guard.status()["used"] - used_before, videos_checked=len(items),
-        new_days=criteria.new_days, factor=criteria.factor, no_baseline=no_baseline, failed=failed,
+        new_days=criteria.new_days, factor=criteria.factor, min_comments=criteria.min_comments, no_baseline=no_baseline, failed=failed,
         outliers=found, topics=topics(found, groups), grouped=groups is not None, created_at=now,
     )
     (ch.folder(guard) / f"lauf_{now.strftime('%Y-%m-%dT%H%M%S')}.json").write_text(

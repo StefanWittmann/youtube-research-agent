@@ -71,7 +71,8 @@ def world():
     for i in range(6):
         items[f"a_alt{i}"] = item(f"a_alt{i}", "UCa", days=30 + i * 10, views=1000)
         items[f"b_alt{i}"] = item(f"b_alt{i}", "UCb", days=30 + i * 10, views=200)
-    items["a_neu_hit"] = item("a_neu_hit", "UCa", days=3, views=5000, title="HIT Mac Mini lokal")
+    items["a_neu_hit"] = item("a_neu_hit", "UCa", days=3, views=5000, comments=30, title="HIT Mac Mini lokal")
+    items["a_leise"] = item("a_leise", "UCa", days=4, views=8000, comments=5)  # viele Aufrufe, kaum Kommentare
     items["a_neu_ok"] = item("a_neu_ok", "UCa", days=2, views=900)
     items["a_short"] = item("a_short", "UCa", days=1, views=90000, minutes=0)
     items["a_zu_alt"] = item("a_zu_alt", "UCa", days=20, views=9000)
@@ -115,12 +116,12 @@ def test_ganzer_lauf(store):
     yt, fake = world(), Fake(all_in_one)
     r = beobachtung.run_watch(guard(store), model=fake.model, session=yt)
     assert yt.calls.count("playlistItems") == 3 and yt.calls.count("videos") == 1
-    assert r.units == 4 and r.videos_checked == 18
+    assert r.units == 4 and r.videos_checked == 19
     assert [v.id for v in r.outliers] == ["b_neu_hit", "a_neu_hit"]  # 10-fach Kommentare vor 5-fach Aufrufe
     assert r.outliers[1].views_factor == 5.0 and r.outliers[0].comments_factor == 10.0
     assert r.no_baseline == ["Kanal C"]
     t = r.topics[0]
-    assert (t.title, t.videos, t.channels, t.best_factor, t.comments) == ("Mac Mini für lokale KI", 2, 2, 10.0, 110)
+    assert (t.title, t.videos, t.channels, t.best_factor, t.comments) == ("Mac Mini für lokale KI", 2, 2, 10.0, 130)
     assert "Kanal" not in fake.prompts[0] and "5000" not in fake.prompts[0]  # nur Titel, keine Zahlen
     assert list((store.root / "beobachtung").glob("lauf_*.json"))
 
@@ -181,7 +182,7 @@ def test_kanalliste_pruefen(store):
 
 def test_cli_fragt_vorher(store, monkeypatch):
     monkeypatch.setattr(cli, "LimitGuard", lambda s, st: guard(store))
-    a = argparse.Namespace(tage=14, faktor=2.0, ja=False)
+    a = argparse.Namespace(tage=14, faktor=2.0, min_kommentare=20, ja=False)
     with pytest.raises(SystemExit, match="Nicht beobachtet"):
         cli.cmd_beobachten(store, None, a, ask=lambda _q: "n", tty=True)
     with pytest.raises(SystemExit, match="--ja"):

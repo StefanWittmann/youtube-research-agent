@@ -127,14 +127,14 @@ Zeigt, welche Themen gerade laufen, ohne dass man sie vorher kennt: Beobachtet w
 liegt in `data/beobachtung/kanaele.json` (`{"kanaele": [{"id": "UC…", "name": "…", "sprache": "de"}]}`).
 
 ```bash
-uv run ytagent beobachten            # --tage 14, --faktor 2, --ja
+uv run ytagent beobachten            # --tage 14, --faktor 2, --min-kommentare 20, --ja
 ```
 
 | Schritt | wer | Kosten |
 |---|---|---|
 | neueste 50 Uploads je Kanal (`playlistItems.list`) | YouTube | 1 Einheit je Kanal |
 | Aufrufe, Kommentare, Dauer (`videos.list`) | YouTube | 1 Einheit je 50 Videos |
-| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren; Shorts zählen nicht | Code | – |
+| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren und ab 20 Kommentaren; Shorts zählen nicht | Code | – |
 | Titel der Ausreißer zu Themen bündeln | Themen-Agent | Modell |
 | je Thema Videos, Kanäle, bester Faktor, Kommentare; Themen mit mehr Kanälen zuerst | Code | – |
 
@@ -142,6 +142,21 @@ Ein Thema, das auf mehreren Kanälen zugleich besser läuft als sonst, ist eher 
 junges Video wird mit der ganzen Laufzeit älterer Videos verglichen; der Faktor unterschätzt es also eher. Der Befehl
 nennt vorher die Kosten und fragt nach; am selben Tag wird nichts zweimal geholt. Ergebnis in
 `data/beobachtung/lauf_*.json`. Scheitert die Bündelung, stehen die Ausreißer einzeln da.
+
+### Nachtlauf
+
+Für den Zeitplan: Beobachtung, dann je Top-Thema das Video mit den meisten Kommentaren durch die ganze Kette, dann
+eine Übersicht „Themen der Nacht“ mit offenen Fragen und Themenwünschen je Video, als eine Mail.
+
+```bash
+uv run ytagent nacht --ja            # --themen 3, --min-kommentare 20, --mail / --no-mail
+```
+
+Der Lauf startet nur, wenn der Modell-Server antwortet. Ohne Terminal entscheidet `MAIL_AUTO` über die Mail. Ein
+Video, das scheitert, steht in der Übersicht, der Lauf geht weiter; bei Budget-Schwelle, Kontingent-Ende oder
+IP-Sperre wird nicht weiter ausgewertet, die Übersicht kommt trotzdem. Übersicht in
+`data/beobachtung/nacht_<Tag>.md`, jeder Lauf in `data/nacht.jsonl`. Den Zeitplan (cron oder launchd) richtet man
+außerhalb ein; der Modell-Server muss dann laufen.
 
 ### Bericht per E-Mail
 

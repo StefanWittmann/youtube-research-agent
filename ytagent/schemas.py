@@ -276,6 +276,7 @@ class ChannelWatch(BaseModel):
     videos_checked: int
     new_days: int
     factor: float
+    min_comments: int = 0
     no_baseline: list[str]  # Kanäle mit zu wenig älteren Videos für einen Normalwert
     failed: list[str]  # Kanäle, deren Uploads nicht abrufbar waren
     outliers: list[WatchedVideo]
