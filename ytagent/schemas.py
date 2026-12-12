@@ -181,3 +181,109 @@ class ReconnectResult(BaseModel):
     new_ip: str | None
     changed: bool
     skipped: str = ""  # Grund, falls keine Neuverbindung ausgelöst wurde
+
+
+# -- Themensuche -------------------------------------------------------------------------------------------------------
+
+
+class Relevance(StrEnum):
+    """Urteil des Relevanz-Agenten: Ist das Thema der Suche das Hauptthema des Videos?"""
+
+    JA = "ja"
+    TEILWEISE = "teilweise"  # ein Abschnitt in einem breiteren Video oder Kurs
+    NEIN = "nein"
+
+
+class SearchTerm(BaseModel):
+    text: str
+    language: str  # Sprachvorgabe der Suche (relevanceLanguage), z. B. en oder de
+
+
+class FoundVideo(BaseModel):
+    """Ein Video aus der Themensuche. Die Zahlen rechnet Code; relevance, factual, spoken_language und reason
+    kommen vom Relevanz-Agenten (None = nicht beurteilt)."""
+
+    id: str
+    title: str
+    channel: str
+    channel_id: str
+    published_at: datetime
+    seconds: int = 0
+    language: str | None = None  # Sprachangabe von YouTube, oft leer oder falsch
+    view_count: int = 0
+    comment_count: int = 0
+    description: str = ""
+    terms: list[str] = []  # Suchbegriffe, die das Video gefunden haben
+    age_days: float = 0.0
+    comments_per_day: float = 0.0
+    comments_per_1000_views: float = 0.0
+    relevance: Relevance | None = None
+    factual: bool | None = None
+    spoken_language: str | None = None
+    reason: str = ""
+
+
+class TopicSearch(BaseModel):
+    """Ergebnis einer Themensuche: Kriterien, Trichter (Schritt -> Zahl), beurteilte und ausgewählte Videos."""
+
+    topic: str
+    terms: list[SearchTerm]
+    languages: list[str]
+    days: int
+    min_seconds: int
+    max_seconds: int
+    min_comments: int
+    units: int  # verbrauchte API-Einheiten dieser Suche
+    funnel: dict[str, int]
+    judged: list[FoundVideo]
+    selected: list[FoundVideo]
+    created_at: datetime
+
+
+class WatchedVideo(BaseModel):
+    """Ein neues Video eines beobachteten Kanals. Alle Zahlen rechnet Code; die Faktoren vergleichen mit dem
+    üblichen Video desselben Kanals (Median der älteren Videos)."""
+
+    id: str
+    title: str
+    channel: str
+    channel_id: str
+    published_at: datetime
+    seconds: int = 0
+    age_days: float = 0.0
+    view_count: int = 0
+    comment_count: int = 0
+    views_factor: float | None = 0.0  # Aufrufe geteilt durch den Median des Kanals
+    comments_factor: float | None = 0.0  # None: Median des Kanals ist 0, es gibt keinen Normalwert
+
+    def best_factor(self) -> float:
+        """Der höhere der beiden Faktoren; ein fehlender zählt nicht."""
+        return max((f for f in (self.views_factor, self.comments_factor) if f is not None), default=0.0)
+
+
+class TrendTopic(BaseModel):
+    """Ein Thema aus den Ausreißern: Titel vom Themen-Agenten, alle Zahlen von Code."""
+
+    title: str
+    video_ids: list[str]
+    videos: int
+    channels: int  # verschiedene Kanäle: je mehr, desto eher ein Zug
+    best_factor: float
+    comments: int
+
+
+class ChannelWatch(BaseModel):
+    """Ergebnis eines Beobachtungslaufs."""
+
+    channels: int
+    units: int
+    videos_checked: int
+    new_days: int
+    factor: float
+    min_comments: int = 0
+    no_baseline: list[str]  # Kanäle mit zu wenig älteren Videos für einen Normalwert
+    failed: list[str]  # Kanäle, deren Uploads nicht abrufbar waren
+    outliers: list[WatchedVideo]
+    topics: list[TrendTopic]
+    grouped: bool  # False: Themen-Agent ohne gültige Antwort, Ausreißer ungebündelt
+    created_at: datetime

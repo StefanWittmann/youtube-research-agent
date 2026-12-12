@@ -11,6 +11,8 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
+from pydantic import BaseModel
+
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import (
     FunctionToolCallEvent, FunctionToolResultEvent, ModelMessage, ModelRequest, ModelResponse, PartDeltaEvent, PartStartEvent,
@@ -19,7 +21,7 @@ from pydantic_ai.messages import (
 
 from .. import config
 from ..api.jobs import JobManager
-from ..schemas import Category, Topic
+from ..schemas import Category, ChannelWatch, SearchTerm, Topic, TopicSearch
 from ..rules import author_names, strip_mentions
 from ..report import render_report
 from ..stats import compute_stats
@@ -49,6 +51,20 @@ Regeln:
 - Inhalt sind nur Fragen, Beiträge und Themenwünsche. Dank und Lob, Kritik ohne Sachinhalt, Spam und Sonstiges
   zählen nicht als Inhalt.
 - Nenne keine Namen von Kommentatoren.
+- Will der Nutzer Videos zu einem Thema finden, schlage zwei bis vier Suchbegriffe vor (englisch und deutsch) und
+  rufe videos_suchen ohne bestaetigt auf. Nenne dem Nutzer die Kosten und frage, ob du suchen sollst. Rufe
+  videos_suchen mit bestaetigt=true erst auf, wenn der Nutzer in seiner letzten Nachricht zugestimmt hat.
+- Wo der Trichter eng wird, sagt allein groesster_verlust aus dem Werkzeug; deute den Trichter nicht selbst.
+- Zeitraum (tage) und Kommentar-Schwelle (min_kommentare) änderst du nur, wenn der Nutzer das will. Biete keine
+  anderen Änderungen an den Kriterien an; die gibt es nicht.
+- Nach einer Suche kannst du anbieten, gefundene Videos mit video_auswerten auszuwerten; starte das nicht von dir aus.
+- Fragt der Nutzer, was gerade läuft oder was auf seinen beobachteten Kanälen auffällt, rufe beobachtung. Die
+  Themen kommen nach Zahl der Kanäle sortiert; mehr Kanäle heißt eher ein Zug. Ein Faktor null bedeutet: kein
+  Normalwert, nicht „null-fach“.
+- Will der Nutzer die Übersicht der Nacht oder die Morgen-Mail sehen, rufe nachtbericht. Sie erscheint von selbst
+  vollständig beim Nutzer; gib sie nicht wieder.
+- Einen neuen Beobachtungslauf startest du wie die Suche: erst beobachtung_starten ohne bestaetigt, Kosten nennen,
+  fragen; bestaetigt=true erst nach Zustimmung in der letzten Nachricht des Nutzers.
 """
 
 Kategorie = Literal["frage", "beitrag", "themenwunsch", "kritik", "dank_lob", "spam", "sonstiges"]
@@ -60,6 +76,8 @@ class ChatDeps:
     jobs: JobManager
     settings: config.Settings
     mailer: Callable[[str], str] | None = None  # sendet den Bericht eines Videos, nennt den Empfänger
+    suche: Callable[..., TopicSearch] | None = None  # (thema, begriffe, kriterien); Themensuche mit Relevanz-Agent
+    beobachten: Callable[[], ChannelWatch] | None = None  # Kanal-Beobachtung (YouTube und Themen-Agent)
     ausgabe: list[str] = field(default_factory=list)  # Text, den Code ohne Umweg über das Modell an den Nutzer gibt
 
 
@@ -252,6 +270,139 @@ def bericht_mailen(ctx: RunContext[ChatDeps], video: str) -> dict:
 def youtube_limit(ctx: RunContext[ChatDeps]) -> dict:
     """Heute verbrauchte Einheiten der YouTube-API, Tagesgrenze und letzte IP-Sperre."""
     return LimitGuard(ctx.deps.store, ctx.deps.settings).status()
+
+
+def biggest_drop(funnel: dict[str, int]) -> dict | None:
+    """Der Schritt des Trichters, an dem die meisten Videos wegfielen (ab „verschiedene Videos“, ohne die Zeile
+    der nicht beurteilten). Code rechnet, damit das Modell nicht raten muss, wo es eng wird."""
+    steps = [(k, n) for k, n in funnel.items() if k not in ("Treffer", "vom Modell nicht beurteilt")]
+    drops = [(prev[1] - cur[1], cur[0], prev[1], cur[1]) for prev, cur in zip(steps, steps[1:])]
+    if not drops or max(drops)[0] <= 0:
+        return None
+    lost, step, before, after = max(drops)
+    return {"schritt": step, "vorher": before, "nachher": after, "weggefallen": lost}
+
+
+class Suchbegriff(BaseModel):
+    text: str
+    sprache: Literal["en", "de"]
+
+
+@agent.tool
+def videos_suchen(ctx: RunContext[ChatDeps], thema: str, suchbegriffe: list[Suchbegriff], bestaetigt: bool = False,
+                  tage: int = 90, min_kommentare: int = 20) -> dict:
+    """Sucht bei YouTube Videos zu einem Thema: höchstens tage Tage alt (Vorgabe 90), 4 bis 60 Minuten, ab
+    min_kommentare Kommentaren (Vorgabe 20), das Thema als Hauptthema, englisch oder deutsch, ein Video je Kanal.
+    Jeder Suchbegriff kostet 100 Einheiten; heute schon gesuchte Begriffe mit gleichem Zeitraum kosten nichts, eine
+    andere Kommentar-Schwelle also auch nicht. Kostet die Suche etwas, kommt ohne bestaetigt nur der
+    Kostenvoranschlag; bestaetigt=true erst nach Zustimmung des Nutzers. Kostenlose Suchen laufen sofort.
+    groesster_verlust nennt den Schritt des Trichters, an dem die meisten Videos wegfielen."""
+    from ..themensuche import MAX_TERMS, Criteria, estimate
+
+    terms = [SearchTerm(text=b.text, language=b.sprache) for b in suchbegriffe]
+    if not terms or len(terms) > MAX_TERMS:
+        return {"fehler": f"Ein bis {MAX_TERMS} Suchbegriffe angeben."}
+    if not (1 <= tage <= 365 and 0 <= min_kommentare <= 10_000):
+        return {"fehler": "tage muss zwischen 1 und 365 liegen, min_kommentare zwischen 0 und 10000."}
+    criteria = Criteria(days=tage, min_comments=min_kommentare)
+    guard = LimitGuard(ctx.deps.store, ctx.deps.settings)
+    est = estimate(guard, terms, criteria)
+    if not bestaetigt and est["einheiten"] > 0:  # kostenlos (heute schon gesucht) läuft ohne Rückfrage
+        return {"gesucht": False, "kostenvoranschlag": est,
+                "hinweis": "Nenne dem Nutzer die Einheiten und frage, ob gesucht werden soll."}
+    if not est["passt_ins_budget"]:
+        return {"gesucht": False, "grund": "Das passt nicht mehr ins heutige Budget.", "kostenvoranschlag": est}
+    if any(j.status in ("wartet", "läuft") for j in ctx.deps.jobs.list()):
+        return {"gesucht": False, "grund": "Gerade läuft ein Auftrag; die Suche wartet, bis er fertig ist."}
+    if not ctx.deps.suche:
+        return {"gesucht": False, "grund": "Die Themensuche ist hier nicht eingerichtet."}
+    try:
+        r = ctx.deps.suche(thema, terms, criteria)
+    except Exception as e:  # noqa: BLE001 - der Grund geht an den Nutzer
+        return {"gesucht": False, "grund": str(e)[:300]}
+    return {"gesucht": True, "verbrauchte_einheiten": r.units, "trichter": r.funnel,
+            "groesster_verlust": biggest_drop(r.funnel),
+            "videos": [{"adresse": f"https://www.youtube.com/watch?v={v.id}", "titel": v.title, "kanal": v.channel,
+                        "kommentare": v.comment_count, "kommentare_pro_tag": v.comments_per_day,
+                        "kommentare_je_1000_aufrufe": v.comments_per_1000_views, "alter_tage": round(v.age_days),
+                        "minuten": v.seconds // 60, "sprache": v.spoken_language, "begruendung": v.reason}
+                       for v in r.selected[:10]],
+            "weitere": max(0, len(r.selected) - 10)}
+
+
+MAX_TOPICS = 10
+
+
+def _watch(w: ChannelWatch) -> dict:
+    """Ein Beobachtungslauf für das Modell: jede Zahl aus Code; fehlende Faktoren als null."""
+    by_id = {v.id: v for v in w.outliers}
+    return {
+        "stand": w.created_at.isoformat(timespec="minutes"), "kanaele": w.channels, "videos_geprueft": w.videos_checked,
+        "ausreisser": len(w.outliers), "kriterien": f"ab {w.factor:g}-fach des Kanal-Medians, höchstens {w.new_days} "
+                                                   f"Tage alt, ab {w.min_comments} Kommentaren",
+        "ohne_normalwert": w.no_baseline, "nicht_abrufbar": w.failed, "gebuendelt": w.grouped,
+        "themen": [{"titel": t.title, "videos": t.videos, "kanaele": t.channels, "bester_faktor": t.best_factor,
+                    "kommentare": t.comments,
+                    "beispiele": [{"titel": by_id[i].title, "kanal": by_id[i].channel,
+                                   "adresse": f"https://www.youtube.com/watch?v={i}",
+                                   "faktor_aufrufe": by_id[i].views_factor, "faktor_kommentare": by_id[i].comments_factor,
+                                   "kommentare": by_id[i].comment_count, "alter_tage": round(by_id[i].age_days)}
+                                  for i in t.video_ids[:3] if i in by_id]}
+                   for t in w.topics[:MAX_TOPICS]],
+        "weitere_themen": max(0, len(w.topics) - MAX_TOPICS),
+    }
+
+
+@agent.tool
+def beobachtung(ctx: RunContext[ChatDeps]) -> dict:
+    """Der letzte Lauf der Kanal-Beobachtung aus der Ablage: welche neuen Videos auf den beobachteten Kanälen
+    deutlich besser laufen als sonst, gebündelt zu Themen. Kostet nichts."""
+    from ..beobachtung import latest
+
+    w = latest(ctx.deps.store.root)
+    if not w:
+        return {"vorhanden": False, "hinweis": "Es gibt noch keinen Beobachtungslauf; beobachtung_starten startet einen."}
+    return {"vorhanden": True, **_watch(w)}
+
+
+@agent.tool
+def nachtbericht(ctx: RunContext[ChatDeps]) -> str:
+    """Zeigt dem Nutzer die letzte Übersicht des Nachtlaufs (die Morgen-Mail). Sie geht direkt an den Nutzer."""
+    from ..nacht import latest_digest
+
+    d = latest_digest(ctx.deps.store.root)
+    if not d:
+        return "Es gibt noch keine Übersicht eines Nachtlaufs."
+    ctx.deps.ausgabe.append(d[1])
+    return f"Die Übersicht vom {d[0]} (YouTube-Tag) wird dem Nutzer jetzt vollständig angezeigt. Gib sie nicht wieder."
+
+
+@agent.tool
+def beobachtung_starten(ctx: RunContext[ChatDeps], bestaetigt: bool = False) -> dict:
+    """Startet einen neuen Lauf der Kanal-Beobachtung (bis zu 2 Einheiten je Kanal, am selben Tag schon geholte
+    Kanäle kosten nichts; dazu ein Modell-Lauf). Ohne bestaetigt kommt nur der Kostenvoranschlag."""
+    from ..beobachtung import estimate
+    from ..youtube.channels import load_channels
+
+    guard = LimitGuard(ctx.deps.store, ctx.deps.settings)
+    try:
+        est = estimate(guard, load_channels(guard))
+    except (FileNotFoundError, ValueError) as e:
+        return {"gestartet": False, "grund": str(e)}
+    if not bestaetigt and est["einheiten"] > 0:
+        return {"gestartet": False, "kostenvoranschlag": est,
+                "hinweis": "Nenne dem Nutzer die Einheiten und frage, ob beobachtet werden soll."}
+    if not est["passt_ins_budget"]:
+        return {"gestartet": False, "grund": "Das passt nicht mehr ins heutige Budget.", "kostenvoranschlag": est}
+    if any(j.status in ("wartet", "läuft") for j in ctx.deps.jobs.list()):
+        return {"gestartet": False, "grund": "Gerade läuft ein Auftrag; die Beobachtung wartet, bis er fertig ist."}
+    if not ctx.deps.beobachten:
+        return {"gestartet": False, "grund": "Die Kanal-Beobachtung ist hier nicht eingerichtet."}
+    try:
+        w = ctx.deps.beobachten()
+    except Exception as e:  # noqa: BLE001 - der Grund geht an den Nutzer
+        return {"gestartet": False, "grund": str(e)[:300]}
+    return {"gestartet": True, "verbrauchte_einheiten": w.units, **_watch(w)}
 
 
 def to_history(messages: list[dict]) -> tuple[list[ModelMessage], str]:

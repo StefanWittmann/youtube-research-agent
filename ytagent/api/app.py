@@ -53,7 +53,19 @@ def create_app(store: Store | None = None, settings: config.Settings | None = No
     jobs = jobs or JobManager(store, settings)
     probe = probe or model_ids
     mailer = mailer or (lambda vid: mail.send_report(store, vid, settings))
-    deps = chat.ChatDeps(store=store, jobs=jobs, settings=settings, mailer=mailer)
+    def suche(topic: str, terms: list, criteria: Any = None) -> Any:
+        from ..themensuche import Criteria, run_search
+        from ..youtube.limits import LimitGuard
+
+        return run_search(topic, terms, LimitGuard(store, settings), criteria or Criteria(), model=model)
+
+    def beobachten() -> Any:
+        from ..beobachtung import run_watch
+        from ..youtube.limits import LimitGuard
+
+        return run_watch(LimitGuard(store, settings), model=model)
+
+    deps = chat.ChatDeps(store=store, jobs=jobs, settings=settings, mailer=mailer, suche=suche, beobachten=beobachten)
     app = FastAPI(title="YouTube-Research-Agent")
 
     def authorized(request: Request) -> bool:
@@ -227,6 +239,24 @@ def create_app(store: Store | None = None, settings: config.Settings | None = No
              "likes": c.likes,
              "published_at": c.published_at.isoformat(), "url": comment_url(vid, c.id),
              "category": labels[c.id].category.value if c.id in labels else None} for c in page]}
+
+    @app.get("/beobachtung")
+    def watch() -> dict:
+        from ..beobachtung import latest
+
+        w = latest(store.root)
+        if not w:
+            raise HTTPException(404, "Es gibt noch keinen Beobachtungslauf.")
+        return w.model_dump(mode="json")
+
+    @app.get("/nacht", response_class=PlainTextResponse)
+    def night() -> str:
+        from ..nacht import latest_digest
+
+        d = latest_digest(store.root)
+        if not d:
+            raise HTTPException(404, "Es gibt noch keine Übersicht eines Nachtlaufs.")
+        return d[1]
 
     @app.get("/limits")
     def limits() -> dict:

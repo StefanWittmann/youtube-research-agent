@@ -82,10 +82,10 @@ uv run ytagent chat      # Chat im Terminal gegen das Backend; /help zeigt Beisp
 Der Chat-Endpunkt ist OpenAI-kompatibel (`POST /v1/chat/completions`, auch als Strom; `GET /v1/models`, Modell
 `ytagent`). Jedes Chat-Programm, das einen OpenAI-Endpunkt annimmt, kann also mit dem Agenten sprechen. Der
 Gesprächs-Agent hat Werkzeuge über Ablage und Aufträge: Videos auflisten, Auswertung starten, Stand abfragen,
-Zusammenfassung, Statistik, Fragen-Themen, Kommentare je Kategorie, Bericht. Auswertungen laufen als Aufträge im
-Hintergrund, immer einer nach dem anderen.
+Zusammenfassung, Statistik, Fragen-Themen, Kommentare je Kategorie, Bericht, Themensuche. Auswertungen laufen als
+Aufträge im Hintergrund, immer einer nach dem anderen.
 
-Weitere Endpunkte: `/videos`, `/jobs`, `/videos/{id}/summary|analysis|stats|report|comments`, `/limits`, `/health`.
+Weitere Endpunkte: `/videos`, `/jobs`, `/videos/{id}/summary|analysis|stats|report|comments`, `/beobachtung`, `/nacht`, `/limits`, `/health`.
 
 **Schlüssel:** Mit `YTAGENT_API_KEY` verlangt das Backend bei jeder Anfrage `Authorization: Bearer <Schlüssel>`
 (außer `/health`). Ohne Schlüssel startet es nur auf `127.0.0.1`; `--host 0.0.0.0` ohne Schlüssel wird abgelehnt.
@@ -99,6 +99,65 @@ curl -H "Authorization: Bearer <Schlüssel>" http://127.0.0.1:8100/videos
 Einzelprüfungen (Ablage, Modell-Server, YouTube-Schlüssel und Budget, Mail, Aufträge). Die Prüfung kostet nichts:
 kein Modell-Lauf, kein Aufruf bei YouTube.
 
+### Themensuche
+
+Findet Videos zu einem Thema, die brauchbar und nicht zu alt sind. Zwei Achsen: **Relevanz** (ist das Thema das
+Hauptthema des Videos? urteilt ein Relevanz-Agent nach Kanal, Titel und Beschreibung) und **Resonanz** (reagieren
+Leute? zählt Code an den Kommentaren).
+
+```bash
+uv run ytagent suche "RAG, MCP oder Fine-Tuning" --en "RAG vs fine tuning" --en "RAG vs MCP" --de "RAG oder Fine-Tuning"
+```
+
+| Schritt | wer | Vorgabe |
+|---|---|---|
+| Suche nach Relevanz mit Sprachvorgabe, je Begriff 50 Treffer | YouTube | 100 Einheiten je Begriff |
+| Alter, Dauer, Kommentare | Code | höchstens 90 Tage, 4 bis 60 Minuten, ab 20 Kommentaren (`--tage`, `--min-kommentare`) |
+| Hauptthema, Sachvideo, gesprochene Sprache | Relevanz-Agent | nur „ja“, Sachvideo |
+| Sprache, ein Video je Kanal, Reihenfolge | Code | Englisch oder Deutsch; hat YouTube eine Sprachangabe, muss auch sie passen; nach Kommentaren pro Tag |
+
+Der Befehl nennt vorher die Kosten und fragt nach (`--ja` ohne Rückfrage); höchstens 8 Begriffe je Suche. Am
+selben Tag wird keine Suche wiederholt; alles liegt in `data/suche/`, das Ergebnis samt Trichter in
+`data/suche/ergebnis_*.json`. Im Chat schlägt der Agent Suchbegriffe vor, nennt die Kosten und sucht erst nach einem
+Ja; gefundene Videos wertet er auf Wunsch aus. Während ein Auftrag läuft, sucht er nicht.
+
+### Kanal-Beobachtung
+
+Zeigt, welche Themen gerade laufen, ohne dass man sie vorher kennt: Beobachtet werden Kanäle, nicht Themen. Die Liste
+liegt in `data/beobachtung/kanaele.json` (`{"kanaele": [{"id": "UC…", "name": "…", "sprache": "de"}]}`).
+
+```bash
+uv run ytagent beobachten            # --tage 14, --faktor 2, --min-kommentare 20, --ja
+uv run ytagent kanal @handle         # Kanal in die Liste eintragen, 1 Einheit; --sprache de|en
+```
+
+| Schritt | wer | Kosten |
+|---|---|---|
+| neueste 50 Uploads je Kanal (`playlistItems.list`) | YouTube | 1 Einheit je Kanal |
+| Aufrufe, Kommentare, Dauer (`videos.list`) | YouTube | 1 Einheit je 50 Videos |
+| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren und ab 20 Kommentaren; ist ein Median 0, gibt es für diese Zahl keinen Faktor; Shorts zählen nicht | Code | – |
+| Titel der Ausreißer zu Themen bündeln | Themen-Agent | Modell |
+| je Thema Videos, Kanäle, bester Faktor, Kommentare; Themen mit mehr Kanälen zuerst | Code | – |
+
+Ein Thema, das auf mehreren Kanälen zugleich besser läuft als sonst, ist eher ein Zug als ein einzelner Treffer. Ein
+junges Video wird mit der ganzen Laufzeit älterer Videos verglichen; der Faktor unterschätzt es also eher. Der Befehl
+nennt vorher die Kosten und fragt nach; am selben Tag wird nichts zweimal geholt. Ergebnis in
+`data/beobachtung/lauf_*.json`. Scheitert die Bündelung, stehen die Ausreißer einzeln da.
+
+### Nachtlauf
+
+Für den Zeitplan: Beobachtung, dann je Top-Thema das Video mit den meisten Kommentaren durch die ganze Kette, dann
+eine Übersicht „Themen der Nacht“ mit offenen Fragen und Themenwünschen je Video, als eine Mail.
+
+```bash
+uv run ytagent nacht --ja            # --themen 3, --min-kommentare 20, --mail / --no-mail
+```
+
+Der Lauf startet nur, wenn der Modell-Server antwortet. Ohne Terminal entscheidet `MAIL_AUTO` über die Mail. Ein
+Video, das scheitert, steht in der Übersicht, der Lauf geht weiter; bei Budget-Schwelle, Kontingent-Ende oder
+IP-Sperre wird nicht weiter ausgewertet, die Übersicht kommt trotzdem. Übersicht in
+`data/beobachtung/nacht_<Tag>.md`, jeder Lauf in `data/nacht.jsonl`. Den Zeitplan (cron oder launchd) richtet man
+außerhalb ein; der Modell-Server muss dann laufen.
 ### Docker
 
 Im Container läuft nur das Backend. Das Modell bleibt auf dem Mac, weil Docker dort keine GPU weitergibt; der
@@ -155,6 +214,7 @@ ytagent/
   agents/                           Zusammenfassung, Filter, Analyse, Gespräch (pydantic-ai)
   rules.py, chapters.py             Code-Filter, Kapitel aus der Beschreibung
   stats.py, report.py, mail.py      Zahlen, Markdown-Bericht, HTML-Mail
+  themensuche.py                    Themensuche: Suche, Code-Filter, Relevanz-Agent, Auswahl
   pipeline.py, cli.py               ganze Kette, Befehlszeile
   api/                              FastAPI-Backend, Aufträge, Health
   chat_client.py                    Chat im Terminal
