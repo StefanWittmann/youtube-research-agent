@@ -8,7 +8,7 @@ A YouTube research agent: it fetches a video's transcript and all comments, summ
 
 `intern/PLAN.md` (German), if present, is the owner's local working plan with all stages, decisions and findings; it is git-ignored and never goes into the repo. Keep it in step with the code when it exists.
 
-Built so far: store, fetchers with limit guard, DSL reconnect, summary agent, code filter, filter agent with gold-set check, analysis agent, statistics, report, CLI, chat agent with FastAPI backend (OpenAI-compatible chat) and terminal chat, HTML mail. Not built yet: Docker, several videos and a whole channel, web UI.
+Built so far: store, fetchers with limit guard, DSL reconnect, summary agent, code filter, filter agent with gold-set check, analysis agent, statistics, report, CLI, chat agent with FastAPI backend (OpenAI-compatible chat) and terminal chat, HTML mail, Docker container for the backend. Not built yet: several videos and a whole channel, web UI.
 
 ## Commands
 
@@ -27,9 +27,10 @@ uv run ytagent serve [--host --port]          # FastAPI backend, default 127.0.0
 uv run ytagent chat [--url]                   # terminal chat against the backend (calls the model); /help shows example prompts
 uv run ytagent mail <url>                     # send the stored report by e-mail to MAIL_TO (leaves the process)
 uv run ytagent limits                         # daily API budget, last block, reconnect state
+docker compose up -d --build                  # backend in a container (needs YTAGENT_API_KEY); model stays on the Mac
 ```
 
-Splash (local Qwen4) is started outside this repo: `splash-m1 serve --model <SPLASH_MODEL> --model-dir <SPLASH_MODEL_DIR> --draft-model <DFlash2 snapshot> --offline --language-only`. It refuses to start when `SPLASH_API_KEY` is set but empty; leave the line commented out in `.env`.
+Splash (local Qwen4) is started outside this repo: `splash-m1 serve --model <SPLASH_MODEL> --model-dir <SPLASH_MODEL_DIR> --draft-model <DFlash2 snapshot> --offline --language-only`. For the Docker container add `--allowed-host host.docker.internal`, otherwise Splash answers 403 to the container. It refuses to start when `SPLASH_API_KEY` is set but empty; leave the line commented out in `.env`.
 
 ## Rules for working here
 
@@ -68,6 +69,7 @@ URL -> fetchers -> summary agent -> code filter -> [filter agent] -> [analysis a
 - `api/health.py`: `check()` behind `/health`: status `ok | eingeschränkt | gestört`, problems in words, and the single checks (store usable, model server answers `GET /v1/models` within 2 s and lists the configured model, YouTube key and budget, mail, job counts). No model run, no YouTube call. 503 only for `gestört` (store unusable), so a container is not restarted just because the model is off. With a key set, a request without token gets the status only. `create_app(probe=...)` takes a fake; `tests/conftest.py` replaces the real probe.
 - `chat_client.py`: terminal chat; keeps the history itself. `/help` prints example prompts (code, no model). `MailQuestion` watches `/jobs` and, when a job started in the chat finishes, asks in code whether to mail the report; only `j`/`ja` sends.
 - `mail.py`: `send_report()` mails the report of one video (SMTP, STARTTLS; one mail per video) and logs every attempt to `data/mail.jsonl`. The mail is `multipart/alternative`: the report as HTML (`to_html()` converts exactly the Markdown forms `report.py` writes, with inline styles because mail clients ignore stylesheets; a row of figure tiles from `stats.py` sits under the title) plus the Markdown as plain text. No attachment. A new Markdown form in `report.py` needs a branch in `to_html()`. Who may trigger it: with a human present (terminal chat, `run` on a tty) code asks first; without one (`POST /videos`, `run` without a tty) `MAIL_AUTO` decides, default on. Jobs carry `attended` (started in the chat, never mails by itself) and `mail` (outcome); a job turns `fertig` only after its mail attempt. The chat tool `bericht_mailen` is for an explicit request. Without `MAIL_TO`, `MAIL_USER`, `MAIL_PASSWORD` nothing is sent or asked. `tests/conftest.py` removes the `MAIL_*` variables and blocks `smtplib.SMTP` for every test, because the local `.env` holds a real mail login.
+- Docker (`Dockerfile`, `docker-compose.yml`): only the backend runs in the container (`ytagent serve --host 0.0.0.0`, so `YTAGENT_API_KEY` is required). The model stays on the Mac and is reached at `host.docker.internal` (`DOCKER_SPLASH_URL`, `DOCKER_LLM_URL` override `SPLASH_URL`, `LLM_URL` inside the container). `data/` is mounted at `/data` (`YTAGENT_DATA`), `.env` comes via `env_file`, `.dockerignore` keeps `.env`, `data/`, `intern/` out of the image. `RECONNECT` is forced `off` in the container. The port is published on `127.0.0.1` only. `tests/test_docker.py` checks these files.
 - `goldcheck.py`: compares the filter agent with `data/gold/gold.json` (200 comments labelled by Claude, half `einstellen`, half `pruefen`). Tune the prompt only on `einstellen`; the figure that counts comes from `pruefen`. Result of 2026-12-09: 97 of 100 acceptable on both halves, no content comment wrongly discarded.
 - `stats.py`, `report.py`: figures and Markdown report. The report states prominently how many comments are still unlabelled.
 - `cli.py`: thin layer; wires the reconnect into the guard and asks in the terminal.

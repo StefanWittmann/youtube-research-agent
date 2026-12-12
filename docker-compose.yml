@@ -1,0 +1,23 @@
+# Backend im Container, Modell auf dem Mac.  Start: docker compose up -d --build
+# Voraussetzung: YTAGENT_API_KEY in der .env (auf 0.0.0.0 startet das Backend nur mit Schlüssel).
+services:
+  ytagent:
+    build: .
+    image: youtube-research-agent:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      YTAGENT_DATA_DIR: /data
+      # Der Modell-Server läuft auf dem Mac, nicht im Container. 127.0.0.1 wäre hier der Container selbst.
+      SPLASH_URL: ${DOCKER_SPLASH_URL:-http://host.docker.internal:8000}
+      LLM_URL: ${DOCKER_LLM_URL:-http://host.docker.internal:11434}
+      # Keine DSL-Neuverbindung aus dem Container; bei einer IP-Sperre hält der Auftrag an.
+      RECONNECT: "off"
+    volumes:
+      # Ablage und Budget-Buch überleben so jeden Neustart; dieselben Daten wie ohne Docker.
+      - ${YTAGENT_DATA:-./data}:/data
+    ports:
+      # Nur auf dem Mac erreichbar. Für das Heimnetz: "8100:8100" (der Schlüssel schützt dann jede Anfrage).
+      - "127.0.0.1:8100:8100"
+    restart: unless-stopped

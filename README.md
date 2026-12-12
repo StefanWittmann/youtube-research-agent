@@ -99,6 +99,34 @@ curl -H "Authorization: Bearer <Schlüssel>" http://127.0.0.1:8100/videos
 Einzelprüfungen (Ablage, Modell-Server, YouTube-Schlüssel und Budget, Mail, Aufträge). Die Prüfung kostet nichts:
 kein Modell-Lauf, kein Aufruf bei YouTube.
 
+### Docker
+
+Im Container läuft nur das Backend. Das Modell bleibt auf dem Mac, weil Docker dort keine GPU weitergibt; der
+Container erreicht den Modell-Server über `host.docker.internal`. Ablage und Budget-Buch liegen als Volume in
+`data/`, es sind also dieselben Daten wie ohne Docker.
+
+```bash
+# in der .env: YTAGENT_API_KEY setzen (ohne Schlüssel startet das Backend im Container nicht)
+docker compose up -d --build
+curl http://127.0.0.1:8100/health      # Status; mit Token alle Einzelprüfungen
+uv run ytagent chat                    # Chat auf dem Mac gegen den Container, schickt den Schlüssel mit
+docker compose down
+```
+
+| Variable | Vorgabe | Zweck |
+|---|---|---|
+| `DOCKER_SPLASH_URL` | `http://host.docker.internal:8000` | Modell-Server aus Sicht des Containers |
+| `DOCKER_LLM_URL` | `http://host.docker.internal:11434` | zweiter Modell-Server (oMLX) |
+| `YTAGENT_DATA` | `./data` | Ordner der Ablage auf dem Mac |
+
+Der Modell-Server muss Anfragen mit dem Namen `host.docker.internal` annehmen. Splash lehnt sie sonst mit 403 ab;
+es braucht beim Start `--allowed-host host.docker.internal` (es lauscht weiter nur auf `127.0.0.1`).
+
+Die `.env` kommt über `env_file` in den Container, nie ins Image. Der Port ist nur auf dem Mac erreichbar
+(`127.0.0.1:8100`); für das Heimnetz in `docker-compose.yml` auf `8100:8100` ändern. Im Container ist die
+DSL-Neuverbindung abgeschaltet: Bei einer IP-Sperre hält der Auftrag an. Aufträge über die Schnittstelle laufen
+ohne Mensch und mailen den Bericht daher von selbst, solange `MAIL_AUTO` nicht `0` ist.
+
 ### Bericht per E-Mail
 
 Mit `MAIL_TO`, `MAIL_USER` und `MAIL_PASSWORD` in der `.env` (SMTP mit STARTTLS) versendet der Agent den Bericht als
@@ -130,6 +158,7 @@ ytagent/
   pipeline.py, cli.py               ganze Kette, Befehlszeile
   api/                              FastAPI-Backend, Aufträge, Health
   chat_client.py                    Chat im Terminal
+Dockerfile, docker-compose.yml      Backend im Container
 tests/                              über 200 Tests, alle ohne Netz (Attrappen für YouTube, FRITZ!Box und Modell)
 ```
 
@@ -138,13 +167,12 @@ Code, Kommentare, Prompts und Berichte sind deutsch.
 ## Stand
 
 Gebaut und an echten Videos gelaufen: Abholen, Zusammenfassung, Filter, Analyse, Statistik, Bericht, Mail,
-Backend und Chat. Ein Video mit knapp 1.300 Kommentaren braucht gut 20 Minuten und etwa 37 API-Einheiten.
+Backend und Chat; das Backend läuft auch im Docker-Container. Ein Video mit knapp 1.300 Kommentaren braucht gut 20 Minuten und etwa 37 API-Einheiten.
 Nicht echt erlebt: eine IP-Sperre, das Ende des Tageskontingents und die DSL-Neuverbindung (nur mit Attrappen
 getestet).
 
 Offen:
 
-- Docker: Backend im Container, Modell bleibt auf dem Mac
 - Auswertung über mehrere Videos und einen ganzen Kanal
 - Web-Oberfläche
 
