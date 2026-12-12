@@ -218,6 +218,29 @@ def cmd_beobachten(store: Store, settings: Settings, a: argparse.Namespace, ask=
         print("Kein Video läuft gerade deutlich besser als sonst.")
 
 
+def cmd_kanal(store: Store, settings: Settings, a: argparse.Namespace, session=None) -> None:
+    """Trägt Kanäle über ihren Handle in die Kanalliste der Beobachtung ein (1 Einheit je neuem Handle)."""
+    import requests
+
+    from .youtube.channels import add_channel
+
+    guard = LimitGuard(store, settings)
+    session = session or requests.Session()
+    failed = 0
+    for text in a.handles:
+        try:
+            entry, new = add_channel(guard, text, a.sprache, session)
+        except ValueError as e:
+            failed += 1
+            print(f"Nicht eingetragen: {e}")
+            continue
+        print(f"{'Eingetragen' if new else 'Schon in der Liste'}: {entry['name']} ({entry['id']}, {entry['sprache']})")
+    st = guard.status()
+    print(f"Heute verbraucht: {st['used']} von {st['stop_at']} Einheiten.")
+    if failed:
+        raise SystemExit(1)
+
+
 def cmd_nacht(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None,
               probe=None, smtp=None) -> None:
     """Nachtlauf: Beobachtung, Top-Themen auswerten, Übersicht; mailt ohne Terminal nach MAIL_AUTO."""
@@ -347,6 +370,9 @@ def main() -> None:
     b.add_argument("--faktor", type=float, default=2.0, help="Ausreißer ab diesem Vielfachen des Kanal-Medians (Vorgabe 2)")
     b.add_argument("--min-kommentare", type=int, default=20, help="Ausreißer nur ab so vielen Kommentaren (Vorgabe 20)")
     b.add_argument("--ja", action="store_true", help="ohne Rückfrage beobachten")
+    k = sub.add_parser("kanal", help="Kanäle per @handle in die Beobachtungsliste eintragen (1 Einheit je Kanal)")
+    k.add_argument("handles", nargs="+", help="@handle oder Kanal-Adresse")
+    k.add_argument("--sprache", choices=["de", "en"], default="en", help="Sprache des Kanals (Vorgabe en)")
     n = sub.add_parser("nacht", help="Nachtlauf: Beobachtung, Top-Themen auswerten, Übersicht mailen (ruft das Modell)")
     n.add_argument("--themen", type=int, default=3, help="so viele Themen bekommen ein ausgewertetes Video (Vorgabe 3)")
     n.add_argument("--min-kommentare", type=int, default=20, help="Ausreißer nur ab so vielen Kommentaren (Vorgabe 20)")
@@ -377,6 +403,8 @@ def main() -> None:
             return cmd_suche(store, settings, a)
         if a.cmd == "beobachten":
             return cmd_beobachten(store, settings, a)
+        if a.cmd == "kanal":
+            return cmd_kanal(store, settings, a)
         if a.cmd == "nacht":
             return cmd_nacht(store, settings, a)
         COMMANDS[a.cmd](video_id(a.url), store, settings, a)

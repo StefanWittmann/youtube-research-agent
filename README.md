@@ -85,7 +85,7 @@ Gesprächs-Agent hat Werkzeuge über Ablage und Aufträge: Videos auflisten, Aus
 Zusammenfassung, Statistik, Fragen-Themen, Kommentare je Kategorie, Bericht, Themensuche. Auswertungen laufen als
 Aufträge im Hintergrund, immer einer nach dem anderen.
 
-Weitere Endpunkte: `/videos`, `/jobs`, `/videos/{id}/summary|analysis|stats|report|comments`, `/limits`, `/health`.
+Weitere Endpunkte: `/videos`, `/jobs`, `/videos/{id}/summary|analysis|stats|report|comments`, `/beobachtung`, `/nacht`, `/limits`, `/health`.
 
 **Schlüssel:** Mit `YTAGENT_API_KEY` verlangt das Backend bei jeder Anfrage `Authorization: Bearer <Schlüssel>`
 (außer `/health`). Ohne Schlüssel startet es nur auf `127.0.0.1`; `--host 0.0.0.0` ohne Schlüssel wird abgelehnt.
@@ -128,6 +128,7 @@ liegt in `data/beobachtung/kanaele.json` (`{"kanaele": [{"id": "UC…", "name": 
 
 ```bash
 uv run ytagent beobachten            # --tage 14, --faktor 2, --min-kommentare 20, --ja
+uv run ytagent kanal @handle         # Kanal in die Liste eintragen, 1 Einheit; --sprache de|en
 ```
 
 | Schritt | wer | Kosten |

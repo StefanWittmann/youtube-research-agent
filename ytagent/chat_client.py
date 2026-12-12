@@ -20,6 +20,11 @@ Beispiele, was du schreiben kannst:
   Videos finden
     Finde Videos zum Thema RAG oder Fine-Tuning (nennt erst die Kosten)
 
+  Was läuft gerade?
+    Was läuft gerade auf meinen Kanälen?
+    Zeig mir den Nachtbericht
+    Starte eine neue Beobachtung (nennt erst die Kosten)
+
   Video auswerten
     Werte https://www.youtube.com/watch?v=... aus
     Wie weit ist der Auftrag?
