@@ -121,6 +121,28 @@ selben Tag wird keine Suche wiederholt; alles liegt in `data/suche/`, das Ergebn
 `data/suche/ergebnis_*.json`. Im Chat schlägt der Agent Suchbegriffe vor, nennt die Kosten und sucht erst nach einem
 Ja; gefundene Videos wertet er auf Wunsch aus. Während ein Auftrag läuft, sucht er nicht.
 
+### Kanal-Beobachtung
+
+Zeigt, welche Themen gerade laufen, ohne dass man sie vorher kennt: Beobachtet werden Kanäle, nicht Themen. Die Liste
+liegt in `data/beobachtung/kanaele.json` (`{"kanaele": [{"id": "UC…", "name": "…", "sprache": "de"}]}`).
+
+```bash
+uv run ytagent beobachten            # --tage 14, --faktor 2, --ja
+```
+
+| Schritt | wer | Kosten |
+|---|---|---|
+| neueste 50 Uploads je Kanal (`playlistItems.list`) | YouTube | 1 Einheit je Kanal |
+| Aufrufe, Kommentare, Dauer (`videos.list`) | YouTube | 1 Einheit je 50 Videos |
+| Schwung: neues Video (höchstens 14 Tage) geteilt durch den Median der älteren Videos desselben Kanals (14 bis 365 Tage, mindestens 5); Ausreißer ab dem Zweifachen bei Aufrufen oder Kommentaren; Shorts zählen nicht | Code | – |
+| Titel der Ausreißer zu Themen bündeln | Themen-Agent | Modell |
+| je Thema Videos, Kanäle, bester Faktor, Kommentare; Themen mit mehr Kanälen zuerst | Code | – |
+
+Ein Thema, das auf mehreren Kanälen zugleich besser läuft als sonst, ist eher ein Zug als ein einzelner Treffer. Ein
+junges Video wird mit der ganzen Laufzeit älterer Videos verglichen; der Faktor unterschätzt es also eher. Der Befehl
+nennt vorher die Kosten und fragt nach; am selben Tag wird nichts zweimal geholt. Ergebnis in
+`data/beobachtung/lauf_*.json`. Scheitert die Bündelung, stehen die Ausreißer einzeln da.
+
 ### Bericht per E-Mail
 
 Mit `MAIL_TO`, `MAIL_USER` und `MAIL_PASSWORD` in der `.env` (SMTP mit STARTTLS) versendet der Agent den Bericht als
