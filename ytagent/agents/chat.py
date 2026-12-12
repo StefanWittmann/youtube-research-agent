@@ -11,6 +11,8 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
+from pydantic import BaseModel
+
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.messages import (
     FunctionToolCallEvent, FunctionToolResultEvent, ModelMessage, ModelRequest, ModelResponse, PartDeltaEvent, PartStartEvent,
@@ -19,7 +21,7 @@ from pydantic_ai.messages import (
 
 from .. import config
 from ..api.jobs import JobManager
-from ..schemas import Category, Topic
+from ..schemas import Category, SearchTerm, Topic, TopicSearch
 from ..rules import author_names, strip_mentions
 from ..report import render_report
 from ..stats import compute_stats
@@ -49,6 +51,10 @@ Regeln:
 - Inhalt sind nur Fragen, Beiträge und Themenwünsche. Dank und Lob, Kritik ohne Sachinhalt, Spam und Sonstiges
   zählen nicht als Inhalt.
 - Nenne keine Namen von Kommentatoren.
+- Will der Nutzer Videos zu einem Thema finden, schlage zwei bis vier Suchbegriffe vor (englisch und deutsch) und
+  rufe videos_suchen ohne bestaetigt auf. Nenne dem Nutzer die Kosten und frage, ob du suchen sollst. Rufe
+  videos_suchen mit bestaetigt=true erst auf, wenn der Nutzer in seiner letzten Nachricht zugestimmt hat.
+- Nach einer Suche kannst du anbieten, gefundene Videos mit video_auswerten auszuwerten; starte das nicht von dir aus.
 """
 
 Kategorie = Literal["frage", "beitrag", "themenwunsch", "kritik", "dank_lob", "spam", "sonstiges"]
@@ -60,6 +66,7 @@ class ChatDeps:
     jobs: JobManager
     settings: config.Settings
     mailer: Callable[[str], str] | None = None  # sendet den Bericht eines Videos, nennt den Empfänger
+    suche: Callable[[str, list[SearchTerm]], TopicSearch] | None = None  # Themensuche (YouTube und Relevanz-Agent)
     ausgabe: list[str] = field(default_factory=list)  # Text, den Code ohne Umweg über das Modell an den Nutzer gibt
 
 
@@ -252,6 +259,46 @@ def bericht_mailen(ctx: RunContext[ChatDeps], video: str) -> dict:
 def youtube_limit(ctx: RunContext[ChatDeps]) -> dict:
     """Heute verbrauchte Einheiten der YouTube-API, Tagesgrenze und letzte IP-Sperre."""
     return LimitGuard(ctx.deps.store, ctx.deps.settings).status()
+
+
+class Suchbegriff(BaseModel):
+    text: str
+    sprache: Literal["en", "de"]
+
+
+@agent.tool
+def videos_suchen(ctx: RunContext[ChatDeps], thema: str, suchbegriffe: list[Suchbegriff],
+                  bestaetigt: bool = False) -> dict:
+    """Sucht bei YouTube Videos zu einem Thema: höchstens 90 Tage alt, 4 bis 60 Minuten, ab 20 Kommentaren, das
+    Thema als Hauptthema, englisch oder deutsch, ein Video je Kanal. Jeder Suchbegriff kostet 100 Einheiten.
+    Ohne bestaetigt kommt nur der Kostenvoranschlag; bestaetigt=true erst nach Zustimmung des Nutzers."""
+    from ..themensuche import MAX_TERMS, estimate
+
+    terms = [SearchTerm(text=b.text, language=b.sprache) for b in suchbegriffe]
+    if not terms or len(terms) > MAX_TERMS:
+        return {"fehler": f"Ein bis {MAX_TERMS} Suchbegriffe angeben."}
+    guard = LimitGuard(ctx.deps.store, ctx.deps.settings)
+    est = estimate(guard, terms)
+    if not bestaetigt:
+        return {"gesucht": False, "kostenvoranschlag": est,
+                "hinweis": "Nenne dem Nutzer die Einheiten und frage, ob gesucht werden soll."}
+    if not est["passt_ins_budget"]:
+        return {"gesucht": False, "grund": "Das passt nicht mehr ins heutige Budget.", "kostenvoranschlag": est}
+    if any(j.status in ("wartet", "läuft") for j in ctx.deps.jobs.list()):
+        return {"gesucht": False, "grund": "Gerade läuft ein Auftrag; die Suche wartet, bis er fertig ist."}
+    if not ctx.deps.suche:
+        return {"gesucht": False, "grund": "Die Themensuche ist hier nicht eingerichtet."}
+    try:
+        r = ctx.deps.suche(thema, terms)
+    except Exception as e:  # noqa: BLE001 - der Grund geht an den Nutzer
+        return {"gesucht": False, "grund": str(e)[:300]}
+    return {"gesucht": True, "verbrauchte_einheiten": r.units, "trichter": r.funnel,
+            "videos": [{"adresse": f"https://www.youtube.com/watch?v={v.id}", "titel": v.title, "kanal": v.channel,
+                        "kommentare": v.comment_count, "kommentare_pro_tag": v.comments_per_day,
+                        "kommentare_je_1000_aufrufe": v.comments_per_1000_views, "alter_tage": round(v.age_days),
+                        "minuten": v.seconds // 60, "sprache": v.spoken_language, "begruendung": v.reason}
+                       for v in r.selected[:10]],
+            "weitere": max(0, len(r.selected) - 10)}
 
 
 def to_history(messages: list[dict]) -> tuple[list[ModelMessage], str]:
