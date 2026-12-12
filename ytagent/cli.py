@@ -149,6 +149,37 @@ def cmd_goldcheck(store: Store, a: argparse.Namespace) -> None:
     print(goldcheck.show(goldcheck.run(store, a.teil)))
 
 
+def cmd_suche(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None) -> None:
+    """Themensuche: nennt die Kosten, fragt am Terminal nach, sucht, beurteilt und zeigt die Auswahl."""
+    from .schemas import SearchTerm
+    from .themensuche import Criteria, estimate, run_search
+
+    terms = [SearchTerm(text=t, language="en") for t in a.en] + [SearchTerm(text=t, language="de") for t in a.de]
+    if not terms:
+        raise SystemExit("Mindestens einen Suchbegriff angeben: --en \"...\" oder --de \"...\".")
+    criteria = Criteria(days=a.tage, min_comments=a.min_kommentare)
+    guard = LimitGuard(store, settings)
+    est = estimate(guard, terms, criteria)
+    print(f"Kosten: bis zu {est['einheiten']} Einheiten (heute verbraucht {est['heute_verbraucht']} von "
+          f"{est['schwelle']}).")
+    tty = sys.stdin.isatty() if tty is None else tty
+    if est["einheiten"] and not a.ja:
+        if not tty:
+            raise SystemExit("Ohne Terminal sucht der Befehl nur mit --ja.")
+        if ask("Suche starten? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            raise SystemExit("Nicht gesucht.")
+    result = run_search(a.thema, terms, guard, criteria, progress=print)
+    print(f"\nVerbraucht: {result.units} Einheiten.")
+    for step, n in result.funnel.items():
+        print(f"{n:6d}  {step}")
+    print()
+    for v in result.selected:
+        print(f"{v.comment_count:5d} Komm. {v.comments_per_day:6.1f}/Tag {v.comments_per_1000_views:6.1f}/1000 Aufr. "
+              f"{v.seconds // 60:3d} min {v.spoken_language}  https://www.youtube.com/watch?v={v.id}  {v.channel}: {v.title}")
+    if not result.selected:
+        print("Kein Video erfüllt alle Kriterien.")
+
+
 def cmd_limits(store: Store, settings: Settings) -> None:
     out = {"youtube": LimitGuard(store, settings).status(), "neuverbindung": reconnect_status(store, settings)}
     print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
@@ -208,6 +239,13 @@ def main() -> None:
         if name in ("run", "filter"):
             p.add_argument("--model", action="store_true", help="übrige Kommentare vom Filter-Agenten einordnen lassen; bei run auch die Analyse")
     sub.add_parser("limits", help="Stand von Tagesbudget, Sperren und Neuverbindungen")
+    q = sub.add_parser("suche", help="Themensuche: Videos zu einem Thema finden (100 Einheiten je Begriff, ruft das Modell)")
+    q.add_argument("thema", help="Thema in eigenen Worten; danach urteilt der Relevanz-Agent")
+    q.add_argument("--en", action="append", default=[], help="englischer Suchbegriff (mehrfach)")
+    q.add_argument("--de", action="append", default=[], help="deutscher Suchbegriff (mehrfach)")
+    q.add_argument("--tage", type=int, default=90, help="höchstens so alt (Vorgabe 90)")
+    q.add_argument("--min-kommentare", type=int, default=20, help="mindestens so viele Kommentare (Vorgabe 20)")
+    q.add_argument("--ja", action="store_true", help="ohne Rückfrage suchen")
     g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
     g.add_argument("teil", choices=["einstellen", "pruefen"])
     s = sub.add_parser("serve", help="Backend starten (FastAPI, Chat OpenAI-kompatibel unter /v1)")
@@ -227,6 +265,8 @@ def main() -> None:
     if a.cmd == "goldcheck":
         return cmd_goldcheck(store, a)
     try:
+        if a.cmd == "suche":
+            return cmd_suche(store, settings, a)
         COMMANDS[a.cmd](video_id(a.url), store, settings, a)
     except QuotaStop as e:
         raise SystemExit(f"Angehalten, eigene Budget-Schwelle erreicht: {e}")

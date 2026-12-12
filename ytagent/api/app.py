@@ -53,7 +53,13 @@ def create_app(store: Store | None = None, settings: config.Settings | None = No
     jobs = jobs or JobManager(store, settings)
     probe = probe or model_ids
     mailer = mailer or (lambda vid: mail.send_report(store, vid, settings))
-    deps = chat.ChatDeps(store=store, jobs=jobs, settings=settings, mailer=mailer)
+    def suche(topic: str, terms: list, criteria: Any = None) -> Any:
+        from ..themensuche import Criteria, run_search
+        from ..youtube.limits import LimitGuard
+
+        return run_search(topic, terms, LimitGuard(store, settings), criteria or Criteria(), model=model)
+
+    deps = chat.ChatDeps(store=store, jobs=jobs, settings=settings, mailer=mailer, suche=suche)
     app = FastAPI(title="YouTube-Research-Agent")
 
     def authorized(request: Request) -> bool:

@@ -17,6 +17,9 @@ HELP = "Befehle: /help zeigt Beispiele, /neu beginnt ein neues Gespräch, /ende 
 EXAMPLES = """\
 Beispiele, was du schreiben kannst:
 
+  Videos finden
+    Finde Videos zum Thema RAG oder Fine-Tuning (nennt erst die Kosten)
+
   Video auswerten
     Werte https://www.youtube.com/watch?v=... aus
     Wie weit ist der Auftrag?

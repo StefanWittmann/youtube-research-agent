@@ -181,3 +181,60 @@ class ReconnectResult(BaseModel):
     new_ip: str | None
     changed: bool
     skipped: str = ""  # Grund, falls keine Neuverbindung ausgelöst wurde
+
+
+# -- Themensuche -------------------------------------------------------------------------------------------------------
+
+
+class Relevance(StrEnum):
+    """Urteil des Relevanz-Agenten: Ist das Thema der Suche das Hauptthema des Videos?"""
+
+    JA = "ja"
+    TEILWEISE = "teilweise"  # ein Abschnitt in einem breiteren Video oder Kurs
+    NEIN = "nein"
+
+
+class SearchTerm(BaseModel):
+    text: str
+    language: str  # Sprachvorgabe der Suche (relevanceLanguage), z. B. en oder de
+
+
+class FoundVideo(BaseModel):
+    """Ein Video aus der Themensuche. Die Zahlen rechnet Code; relevance, factual, spoken_language und reason
+    kommen vom Relevanz-Agenten (None = nicht beurteilt)."""
+
+    id: str
+    title: str
+    channel: str
+    channel_id: str
+    published_at: datetime
+    seconds: int = 0
+    language: str | None = None  # Sprachangabe von YouTube, oft leer oder falsch
+    view_count: int = 0
+    comment_count: int = 0
+    description: str = ""
+    terms: list[str] = []  # Suchbegriffe, die das Video gefunden haben
+    age_days: float = 0.0
+    comments_per_day: float = 0.0
+    comments_per_1000_views: float = 0.0
+    relevance: Relevance | None = None
+    factual: bool | None = None
+    spoken_language: str | None = None
+    reason: str = ""
+
+
+class TopicSearch(BaseModel):
+    """Ergebnis einer Themensuche: Kriterien, Trichter (Schritt -> Zahl), beurteilte und ausgewählte Videos."""
+
+    topic: str
+    terms: list[SearchTerm]
+    languages: list[str]
+    days: int
+    min_seconds: int
+    max_seconds: int
+    min_comments: int
+    units: int  # verbrauchte API-Einheiten dieser Suche
+    funnel: dict[str, int]
+    judged: list[FoundVideo]
+    selected: list[FoundVideo]
+    created_at: datetime

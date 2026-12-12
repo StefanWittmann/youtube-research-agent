@@ -82,8 +82,8 @@ uv run ytagent chat      # Chat im Terminal gegen das Backend; /help zeigt Beisp
 Der Chat-Endpunkt ist OpenAI-kompatibel (`POST /v1/chat/completions`, auch als Strom; `GET /v1/models`, Modell
 `ytagent`). Jedes Chat-Programm, das einen OpenAI-Endpunkt annimmt, kann also mit dem Agenten sprechen. Der
 Gesprächs-Agent hat Werkzeuge über Ablage und Aufträge: Videos auflisten, Auswertung starten, Stand abfragen,
-Zusammenfassung, Statistik, Fragen-Themen, Kommentare je Kategorie, Bericht. Auswertungen laufen als Aufträge im
-Hintergrund, immer einer nach dem anderen.
+Zusammenfassung, Statistik, Fragen-Themen, Kommentare je Kategorie, Bericht, Themensuche. Auswertungen laufen als
+Aufträge im Hintergrund, immer einer nach dem anderen.
 
 Weitere Endpunkte: `/videos`, `/jobs`, `/videos/{id}/summary|analysis|stats|report|comments`, `/limits`, `/health`.
 
@@ -98,6 +98,28 @@ curl -H "Authorization: Bearer <Schlüssel>" http://127.0.0.1:8100/videos
 **Zustand:** `GET /health` meldet `ok`, `eingeschränkt` oder `gestört`, nennt die Probleme in Worten und zeigt die
 Einzelprüfungen (Ablage, Modell-Server, YouTube-Schlüssel und Budget, Mail, Aufträge). Die Prüfung kostet nichts:
 kein Modell-Lauf, kein Aufruf bei YouTube.
+
+### Themensuche
+
+Findet Videos zu einem Thema, die brauchbar und nicht zu alt sind. Zwei Achsen: **Relevanz** (ist das Thema das
+Hauptthema des Videos? urteilt ein Relevanz-Agent nach Kanal, Titel und Beschreibung) und **Resonanz** (reagieren
+Leute? zählt Code an den Kommentaren).
+
+```bash
+uv run ytagent suche "RAG, MCP oder Fine-Tuning" --en "RAG vs fine tuning" --en "RAG vs MCP" --de "RAG oder Fine-Tuning"
+```
+
+| Schritt | wer | Vorgabe |
+|---|---|---|
+| Suche nach Relevanz mit Sprachvorgabe, je Begriff 50 Treffer | YouTube | 100 Einheiten je Begriff |
+| Alter, Dauer, Kommentare | Code | höchstens 90 Tage, 4 bis 60 Minuten, ab 20 Kommentaren (`--tage`, `--min-kommentare`) |
+| Hauptthema, Sachvideo, gesprochene Sprache | Relevanz-Agent | nur „ja“, Sachvideo |
+| Sprache, ein Video je Kanal, Reihenfolge | Code | Englisch oder Deutsch; hat YouTube eine Sprachangabe, muss auch sie passen; nach Kommentaren pro Tag |
+
+Der Befehl nennt vorher die Kosten und fragt nach (`--ja` ohne Rückfrage); höchstens 8 Begriffe je Suche. Am
+selben Tag wird keine Suche wiederholt; alles liegt in `data/suche/`, das Ergebnis samt Trichter in
+`data/suche/ergebnis_*.json`. Im Chat schlägt der Agent Suchbegriffe vor, nennt die Kosten und sucht erst nach einem
+Ja; gefundene Videos wertet er auf Wunsch aus. Während ein Auftrag läuft, sucht er nicht.
 
 ### Bericht per E-Mail
 
@@ -127,6 +149,7 @@ ytagent/
   agents/                           Zusammenfassung, Filter, Analyse, Gespräch (pydantic-ai)
   rules.py, chapters.py             Code-Filter, Kapitel aus der Beschreibung
   stats.py, report.py, mail.py      Zahlen, Markdown-Bericht, HTML-Mail
+  themensuche.py                    Themensuche: Suche, Code-Filter, Relevanz-Agent, Auswahl
   pipeline.py, cli.py               ganze Kette, Befehlszeile
   api/                              FastAPI-Backend, Aufträge, Health
   chat_client.py                    Chat im Terminal
