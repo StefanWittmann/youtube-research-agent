@@ -70,6 +70,7 @@ def test_nacht_uebersicht(store, monkeypatch):
     assert run.calls == ["v2", "v3"]
     assert "## Thema Eins" in text and "### Ausgewertet: Titel v2" in text
     assert "- Offene Frage (4 Kommentare, 7 Likes; nein)" in text
+    assert "**1 Video auf 1 Kanal**" in text
     assert "Beantwortet" not in text and "Einzelne Fragen" not in text  # beantwortet und Sammelthema fehlen
     assert "- Ein Wunsch (2 Kommentare, 5 Likes)" in text
     assert "## Weitere Themen" in text and "### Thema Drei" in text
@@ -109,7 +110,7 @@ class SMTP:
 
 
 def args(**k):
-    return argparse.Namespace(**{"themen": 2, "min_kommentare": 20, "ja": True, "mail": False, "no_mail": False, **k})
+    return argparse.Namespace(**{"themen": 2, "min_kommentare": 20, "ja": True, "mail": False, "no_mail": False, "erneut": False, **k})
 
 
 def settings(store, **k):
@@ -135,10 +136,12 @@ def night(store, monkeypatch):
 def test_cli_ohne_terminal_mailt_nach_mail_auto(store, night):
     cli.cmd_nacht(store, settings(store, mail_auto=True), args(), tty=False, probe=ok_probe, smtp=SMTP)
     assert len(SMTP.sent) == 1 and SMTP.sent[0]["Subject"] == "Themen der Nacht: Thema Eins"
-    cli.cmd_nacht(store, settings(store, mail_auto=False), args(), tty=False, probe=ok_probe, smtp=SMTP)
+    cli.cmd_nacht(store, settings(store, mail_auto=True), args(), tty=False, probe=ok_probe, smtp=SMTP)
+    assert len(SMTP.sent) == 1  # derselbe Tag: übersprungen, keine zweite Mail
+    cli.cmd_nacht(store, settings(store, mail_auto=False), args(erneut=True), tty=False, probe=ok_probe, smtp=SMTP)
     assert len(SMTP.sent) == 1
     log = (store.root / "nacht.jsonl").read_text().splitlines()
-    assert len(log) == 2 and '"gemailt": true' in log[0]
+    assert len(log) == 3 and '"gemailt": true' in log[0] and "uebersprungen" in log[1]
 
 
 def test_cli_ohne_modell_startet_nicht(store, night):

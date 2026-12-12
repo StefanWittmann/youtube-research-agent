@@ -48,6 +48,10 @@ def pick(watch: ChannelWatch, topics: int) -> list[tuple[TrendTopic, WatchedVide
     return out
 
 
+def _n(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
 def _factor(v: WatchedVideo) -> str:
     return f"{v.views_factor:g}-fach Aufrufe, {v.comments_factor:g}-fach Kommentare, {v.age_days:.0f} Tage alt"
 
@@ -66,7 +70,8 @@ def render(watch: ChannelWatch, done: list[Evaluated], day: str, stopped: str = 
 
     def topic_lines(t: TrendTopic, head: str) -> list[str]:
         out = [f"{head} {t.title}", "",
-               f"**{t.videos} Videos auf {t.channels} Kanälen**, bis {t.best_factor:g}-fach, {t.comments} Kommentare.", ""]
+               f"**{_n(t.videos, 'Video', 'Videos')} auf {_n(t.channels, 'Kanal', 'Kanälen')}**, bis {t.best_factor:g}-fach, "
+               f"{_n(t.comments, 'Kommentar', 'Kommentare')}.", ""]
         out += [f"- [{by_id[i].channel}: {by_id[i].title}]({URL}{i}), {_factor(by_id[i])}" for i in t.video_ids]
         return out + [""]
 
@@ -82,12 +87,13 @@ def render(watch: ChannelWatch, done: list[Evaluated], day: str, stopped: str = 
         lines += [f"{e.comments} Kommentare ausgewertet.", ""]
         if open_q:
             lines += ["**Offene Fragen** (vom Video nicht oder nur teilweise beantwortet):", ""]
-            lines += [f"- {q.title} ({q.count} Kommentare, {q.likes} Likes; {q.answered or 'nicht geprüft'})"
+            lines += [f"- {q.title} ({_n(q.count, 'Kommentar', 'Kommentare')}, {_n(q.likes, 'Like', 'Likes')}; "
+                      f"{q.answered or 'nicht geprüft'})"
                       for q in open_q[:6]]
             lines.append("")
         if wishes:
             lines += ["**Themenwünsche:**", ""]
-            lines += [f"- {w.title} ({w.count} Kommentare, {w.likes} Likes)" for w in wishes[:5]]
+            lines += [f"- {w.title} ({_n(w.count, 'Kommentar', 'Kommentare')}, {_n(w.likes, 'Like', 'Likes')})" for w in wishes[:5]]
             lines.append("")
         if not open_q and not wishes:
             lines += ["Keine offenen Fragen und keine Themenwünsche.", ""]
@@ -101,6 +107,12 @@ def render(watch: ChannelWatch, done: list[Evaluated], day: str, stopped: str = 
     if watch.failed:
         lines += ["Nicht abrufbar: " + "; ".join(watch.failed) + ".", ""]
     return "\n".join(lines).rstrip() + "\n"
+
+
+def digest_file(guard: LimitGuard):
+    from .youtube.channels import folder
+
+    return folder(guard) / f"nacht_{guard.status()['day']}.md"
 
 
 def run_night(store: Store, guard: LimitGuard, plan: NightPlan = NightPlan(), model: Any = None,
@@ -126,11 +138,8 @@ def run_night(store: Store, guard: LimitGuard, plan: NightPlan = NightPlan(), mo
             stopped = e.error = f"{type(ex).__name__}: {ex}"
         except Exception as ex:  # noqa: BLE001 - ein Video darf die Nacht nicht beenden
             e.error = f"{type(ex).__name__}: {ex}"[:300]
-    day = guard.status()["day"]
-    text = render(watch, done, day, stopped)
-    from .youtube.channels import folder
-
-    (folder(guard) / f"nacht_{day}.md").write_text(text, encoding="utf-8")
+    text = render(watch, done, guard.status()["day"], stopped)
+    digest_file(guard).write_text(text, encoding="utf-8")
     return text, watch, done
 
 

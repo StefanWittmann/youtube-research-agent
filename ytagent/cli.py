@@ -223,7 +223,7 @@ def cmd_nacht(store: Store, settings: Settings, a: argparse.Namespace, ask=input
     from . import mail
     from .api.health import _model, model_ids
     from .beobachtung import WatchCriteria, estimate
-    from .nacht import NightPlan, figures, run_night
+    from .nacht import NightPlan, digest_file, figures, run_night
     from .youtube.channels import load_channels
 
     def log(**line) -> None:
@@ -238,6 +238,10 @@ def cmd_nacht(store: Store, settings: Settings, a: argparse.Namespace, ask=input
         log(ok=False, fehler=problem)
         raise SystemExit(f"Nachtlauf nicht gestartet: {problem}")
     guard = LimitGuard(store, settings)
+    if digest_file(guard).exists() and not a.erneut:  # YouTube-Tag (Pazifik) schon ausgewertet: keine zweite Mail
+        log(ok=True, uebersprungen="Übersicht für diesen Tag liegt schon vor")
+        print(f"Übersicht für diesen Tag liegt schon vor: {digest_file(guard)} (--erneut für einen neuen Lauf).")
+        return
     est = estimate(guard, load_channels(guard))
     tty = sys.stdin.isatty() if tty is None else tty
     print(f"Beobachtung kostet bis zu {est['einheiten']} Einheiten, dazu die Auswertung von bis zu {a.themen} Videos "
@@ -348,6 +352,7 @@ def main() -> None:
     n.add_argument("--ja", action="store_true", help="ohne Rückfrage starten (für den Zeitplan)")
     n.add_argument("--mail", action="store_true", help="Übersicht ohne Rückfrage mailen")
     n.add_argument("--no-mail", action="store_true", help="nicht mailen und nicht fragen")
+    n.add_argument("--erneut", action="store_true", help="auch wenn es für diesen Tag schon eine Übersicht gibt")
     g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
     g.add_argument("teil", choices=["einstellen", "pruefen"])
     s = sub.add_parser("serve", help="Backend starten (FastAPI, Chat OpenAI-kompatibel unter /v1)")
