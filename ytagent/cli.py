@@ -1,0 +1,244 @@
+"""Befehlszeile: uv run ytagent <befehl> <url>. Dünne Schicht über den Bausteinen; ein LimitGuard je Lauf."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+
+from .config import Settings  # noqa: E402
+from .net.reconnect import reconnect, reconnect_status  # noqa: E402
+from .report import render_report  # noqa: E402
+from .rules import code_labels, needs_model  # noqa: E402
+from .stats import compute_stats  # noqa: E402
+from .store import Store, video_id  # noqa: E402
+from .youtube.comments import estimate_units, fetch_comments  # noqa: E402
+from .youtube.limits import IpBlocked, LimitGuard, QuotaExceeded, QuotaStop  # noqa: E402
+from .youtube.meta import fetch_video  # noqa: E402
+from .youtube.transcript import fetch_transcript  # noqa: E402
+
+
+def _ask(text: str) -> bool:
+    """Rückfrage im Terminal; ohne Terminal gilt Nein."""
+    if not sys.stdin.isatty():
+        return False
+    return input(f"{text}\nNeuverbindung auslösen? [j/N] ").strip().lower() in ("j", "ja")
+
+
+def _guard(store: Store, settings: Settings) -> LimitGuard:
+    def on_ip_block() -> bool:
+        result = reconnect(store, settings, confirm=_ask)
+        print(f"Neuverbindung: {result.skipped or ('neue IP' if result.changed else 'IP unverändert')}")
+        return result.changed
+
+    return LimitGuard(store, settings, on_ip_block=on_ip_block)
+
+
+def cmd_fetch(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    guard = _guard(store, settings)
+    video = fetch_video(vid, store, guard)
+    state = store.load_comment_state(vid)
+    if not state.complete and not state.disabled:
+        need, used = estimate_units(video), guard.status()
+        print(f"Voranschlag: etwa {need} Einheiten für {video.comment_count} Kommentare "
+              f"(heute verbraucht {used['used']} von {used['limit']}, Halt bei {used['stop_at']}).")
+    transcript = fetch_transcript(vid, store, guard)
+    comments = fetch_comments(vid, store, guard, video=video)
+    top = sum(1 for c in comments if not c.is_reply)
+    print(f"{video.title} ({video.channel})")
+    print(f"Transkript: {f'{len(transcript.text)} Zeichen, {transcript.language}' if transcript else 'keines'}")
+    print(f"Kommentare: {len(comments)} in der Ablage ({top} oberste, {len(comments) - top} Antworten); "
+          f"API meldet {video.comment_count}.")
+
+
+def cmd_summary(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    from .agents.summary import summarize  # lädt pydantic-ai erst hier
+
+    video, transcript = store.load_video(vid), store.load_transcript(vid)
+    if not video or not transcript:
+        raise SystemExit("Metadaten oder Transkript fehlen in der Ablage: zuerst `ytagent fetch`.")
+    s = summarize(video, transcript, store=store, force=a.force)
+    print(s.summary, "", *[f"- {k}" for k in s.key_points], sep="\n")
+
+
+def cmd_filter(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    comments, labels = store.load_comments(vid), store.load_labels(vid)
+    new = [lb for lb in code_labels(comments) if lb.comment_id not in labels]
+    store.append_labels(vid, new)
+    labels = store.load_labels(vid)
+    print(f"Per Code eingeordnet: {len(new)} neu, {len(labels)} gesamt. "
+          f"Noch ohne Einordnung (für das Filter-Modell): {len(needs_model(comments, labels))}.")
+    if getattr(a, "model", False):
+        from .agents.filter import label_video  # lädt pydantic-ai erst hier
+
+        done, rest = label_video(vid, store)
+        print(f"Vom Modell eingeordnet: {done}. Weiterhin ohne Einordnung: {rest}.")
+
+
+def cmd_analyze(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    from .agents.analysis import analyze  # lädt pydantic-ai erst hier
+
+    video = store.load_video(vid)
+    if not video:
+        raise SystemExit("Metadaten fehlen in der Ablage: zuerst `ytagent fetch`.")
+    an = analyze(video, store.load_comments(vid), store.load_labels(vid), transcript=store.load_transcript(vid),
+                 summary=store.load_summary(vid), store=store, force=a.force)
+    offen = [t for t in an.question_topics if t.answered is None or t.answered.value != "ja"]
+    print(f"Fragen-Themen: {len(an.question_topics)}, davon offen: {len(offen)}. Wunsch-Themen: {len(an.wish_topics)}.")
+    for t in offen:
+        print(f"- {t.title} ({t.count} Fragen, {t.answered.value if t.answered else 'nicht geprüft'})")
+
+
+def cmd_report(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    video = store.load_video(vid)
+    if not video:
+        raise SystemExit("Metadaten fehlen in der Ablage: zuerst `ytagent fetch`.")
+    stats = compute_stats(video, store.load_comments(vid), store.load_labels(vid))
+    store.save_stats(stats)
+    path = store.save_report(vid, render_report(video, stats, store.load_summary(vid), store.load_analysis(vid)))
+    print(f"Statistik: {store.path(vid, 'stats.json')}\nBericht:   {path}")
+
+
+def cmd_run(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    cmd_fetch(vid, store, settings, a)
+    if a.summary:
+        cmd_summary(vid, store, settings, a)
+    cmd_filter(vid, store, settings, a)
+    if a.model:
+        cmd_analyze(vid, store, settings, a)
+    cmd_report(vid, store, settings, a)
+    mail_after_run(vid, store, settings, a)
+
+
+def mail_after_run(vid: str, store: Store, settings: Settings, a: argparse.Namespace,
+                   ask=input, tty: bool | None = None) -> None:
+    """Am Ende von run: Am Terminal wird gefragt, ob der Bericht per Mail rausgeht. Ohne Terminal entscheidet
+    MAIL_AUTO. --mail sendet ohne Frage, --no-mail sendet nie."""
+    from . import mail
+
+    if a.no_mail or not mail.ready(settings):
+        return
+    tty = sys.stdin.isatty() if tty is None else tty
+    if a.mail:
+        send = True
+    elif tty:
+        send = ask(f"Bericht per E-Mail an {settings.mail_to} senden? [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+    else:
+        send = settings.mail_auto
+    if send:
+        cmd_mail(vid, store, settings, a)
+    else:
+        print("Bericht nicht per E-Mail gesendet.")
+
+
+def cmd_mail(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    from . import mail
+
+    try:
+        print(f"Bericht gesendet an {mail.send_report(store, vid, settings)}.")
+    except mail.MailError as e:
+        raise SystemExit(str(e)) from None
+
+
+def cmd_goldcheck(store: Store, a: argparse.Namespace) -> None:
+    from . import goldcheck
+
+    print(goldcheck.show(goldcheck.run(store, a.teil)))
+
+
+def cmd_limits(store: Store, settings: Settings) -> None:
+    out = {"youtube": LimitGuard(store, settings).status(), "neuverbindung": reconnect_status(store, settings)}
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+
+
+def serve_guard(host: str, settings: Settings) -> None:
+    """Ohne Schlüssel hört das Backend nur auf den eigenen Rechner; für jede andere Adresse muss ein Token gelten."""
+    import ipaddress
+
+    try:
+        local = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = host == "localhost"
+    if not local and not settings.api_key:
+        raise SystemExit(f"Für --host {host} muss YTAGENT_API_KEY gesetzt sein: Ohne Schlüssel wäre das Backend für "
+                         "jeden im Netz offen (Aufträge, Kommentare, Mail-Versand). Schlüssel erzeugen: "
+                         "python -c \"import secrets; print(secrets.token_urlsafe(32))\"")
+
+
+def cmd_serve(a: argparse.Namespace) -> None:
+    import uvicorn
+
+    from .api.app import create_app  # lädt FastAPI und pydantic-ai erst hier
+
+    serve_guard(a.host, Settings())
+    uvicorn.run(create_app(), host=a.host, port=a.port, log_level="warning")
+
+
+def cmd_chat(a: argparse.Namespace) -> None:
+    from . import chat_client
+
+    chat_client.loop(a.url, watch=5.0, key=Settings().api_key)
+
+
+COMMANDS = {"fetch": cmd_fetch, "summary": cmd_summary, "filter": cmd_filter, "analyze": cmd_analyze,
+            "report": cmd_report, "run": cmd_run, "mail": cmd_mail}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(prog="ytagent", description="YouTube-Research-Agent")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    helps = {"fetch": "Metadaten, Transkript und alle Kommentare holen (erst Ablage, dann Netz)",
+             "summary": "Video zusammenfassen (ruft das Modell)",
+             "filter": "Kommentare per Code einordnen (leer, Kanal); mit --model den Rest vom Filter-Agenten",
+             "analyze": "Fragen und Themenwünsche zu Themen bündeln, offene Fragen finden (ruft das Modell)",
+             "report": "Statistik rechnen und Bericht schreiben",
+             "run": "fetch, filter, report; mit --summary und --model auch die Modell-Schritte; fragt am Ende nach der Mail",
+             "mail": "Bericht aus der Ablage per E-Mail an MAIL_TO senden"}
+    for name, text in helps.items():
+        p = sub.add_parser(name, help=text)
+        p.add_argument("url", help="YouTube-Adresse oder Video-ID")
+        p.add_argument("--force", action="store_true", help="Zusammenfassung bzw. Analyse neu erzeugen")
+        if name == "run":
+            p.add_argument("--summary", action="store_true", help="auch zusammenfassen (ruft das Modell)")
+            p.add_argument("--mail", action="store_true", help="Bericht am Ende ohne Rückfrage per E-Mail senden")
+            p.add_argument("--no-mail", action="store_true", help="Bericht nicht senden und nicht fragen")
+        if name in ("run", "filter"):
+            p.add_argument("--model", action="store_true", help="übrige Kommentare vom Filter-Agenten einordnen lassen; bei run auch die Analyse")
+    sub.add_parser("limits", help="Stand von Tagesbudget, Sperren und Neuverbindungen")
+    g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
+    g.add_argument("teil", choices=["einstellen", "pruefen"])
+    s = sub.add_parser("serve", help="Backend starten (FastAPI, Chat OpenAI-kompatibel unter /v1)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8100)
+    c = sub.add_parser("chat", help="Chat im Terminal gegen das Backend (ruft das Modell)")
+    c.add_argument("--url", default=(os.environ.get("YTAGENT_URL") or "http://127.0.0.1:8100"))
+    a = ap.parse_args()
+    if a.cmd == "serve":
+        return cmd_serve(a)
+    if a.cmd == "chat":
+        return cmd_chat(a)
+    settings = Settings()
+    store = Store(settings.data_dir)
+    if a.cmd == "limits":
+        return cmd_limits(store, settings)
+    if a.cmd == "goldcheck":
+        return cmd_goldcheck(store, a)
+    try:
+        COMMANDS[a.cmd](video_id(a.url), store, settings, a)
+    except QuotaStop as e:
+        raise SystemExit(f"Angehalten, eigene Budget-Schwelle erreicht: {e}")
+    except QuotaExceeded as e:
+        raise SystemExit(f"Tageskontingent der YouTube-API erschöpft; der Stand ist gespeichert: {e}")
+    except IpBlocked as e:
+        raise SystemExit(f"IP-Sperre bei YouTube bleibt bestehen; später erneut versuchen: {e}")
+    except Exception as e:  # Modell liefert auch nach Nachbesserungen nichts Brauchbares
+        if type(e).__name__ != "UnexpectedModelBehavior":
+            raise
+        raise SystemExit(f"Das Modell hat keine gültige Ausgabe geliefert; nichts gespeichert: {e}")
+
+
+if __name__ == "__main__":
+    main()

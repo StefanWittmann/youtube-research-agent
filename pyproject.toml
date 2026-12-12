@@ -1,0 +1,35 @@
+[project]
+license = "MIT"
+name = "youtube-research-agent"
+version = "0.1.0"
+description = "Agent für YouTube-Videos: Transkript, alle Kommentare, Zusammenfassung, Filter, Statistik"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2",
+    "requests",
+    "python-dotenv",
+    "pydantic-ai-slim[openai,anthropic]>=2.79.0",
+    "youtube-transcript-api>=1.2",
+    "fritzconnection>=1.14",
+    "fastapi>=0.166.0",
+    "uvicorn>=0.56.0",
+]
+
+[project.scripts]
+ytagent = "ytagent.cli:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ytagent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

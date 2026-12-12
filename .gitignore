@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+handoffs/
+.DS_Store
+data/
+intern/
