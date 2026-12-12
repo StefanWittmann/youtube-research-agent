@@ -54,6 +54,9 @@ Regeln:
 - Will der Nutzer Videos zu einem Thema finden, schlage zwei bis vier Suchbegriffe vor (englisch und deutsch) und
   rufe videos_suchen ohne bestaetigt auf. Nenne dem Nutzer die Kosten und frage, ob du suchen sollst. Rufe
   videos_suchen mit bestaetigt=true erst auf, wenn der Nutzer in seiner letzten Nachricht zugestimmt hat.
+- Wo der Trichter eng wird, sagt allein groesster_verlust aus dem Werkzeug; deute den Trichter nicht selbst.
+- Zeitraum (tage) und Kommentar-Schwelle (min_kommentare) änderst du nur, wenn der Nutzer das will. Biete keine
+  anderen Änderungen an den Kriterien an; die gibt es nicht.
 - Nach einer Suche kannst du anbieten, gefundene Videos mit video_auswerten auszuwerten; starte das nicht von dir aus.
 """
 
@@ -66,7 +69,7 @@ class ChatDeps:
     jobs: JobManager
     settings: config.Settings
     mailer: Callable[[str], str] | None = None  # sendet den Bericht eines Videos, nennt den Empfänger
-    suche: Callable[[str, list[SearchTerm]], TopicSearch] | None = None  # Themensuche (YouTube und Relevanz-Agent)
+    suche: Callable[..., TopicSearch] | None = None  # (thema, begriffe, kriterien); Themensuche mit Relevanz-Agent  # Themensuche (YouTube und Relevanz-Agent)
     ausgabe: list[str] = field(default_factory=list)  # Text, den Code ohne Umweg über das Modell an den Nutzer gibt
 
 
@@ -261,25 +264,42 @@ def youtube_limit(ctx: RunContext[ChatDeps]) -> dict:
     return LimitGuard(ctx.deps.store, ctx.deps.settings).status()
 
 
+def biggest_drop(funnel: dict[str, int]) -> dict | None:
+    """Der Schritt des Trichters, an dem die meisten Videos wegfielen (ab „verschiedene Videos“, ohne die Zeile
+    der nicht beurteilten). Code rechnet, damit das Modell nicht raten muss, wo es eng wird."""
+    steps = [(k, n) for k, n in funnel.items() if k not in ("Treffer", "vom Modell nicht beurteilt")]
+    drops = [(prev[1] - cur[1], cur[0], prev[1], cur[1]) for prev, cur in zip(steps, steps[1:])]
+    if not drops or max(drops)[0] <= 0:
+        return None
+    lost, step, before, after = max(drops)
+    return {"schritt": step, "vorher": before, "nachher": after, "weggefallen": lost}
+
+
 class Suchbegriff(BaseModel):
     text: str
     sprache: Literal["en", "de"]
 
 
 @agent.tool
-def videos_suchen(ctx: RunContext[ChatDeps], thema: str, suchbegriffe: list[Suchbegriff],
-                  bestaetigt: bool = False) -> dict:
-    """Sucht bei YouTube Videos zu einem Thema: höchstens 90 Tage alt, 4 bis 60 Minuten, ab 20 Kommentaren, das
-    Thema als Hauptthema, englisch oder deutsch, ein Video je Kanal. Jeder Suchbegriff kostet 100 Einheiten.
-    Ohne bestaetigt kommt nur der Kostenvoranschlag; bestaetigt=true erst nach Zustimmung des Nutzers."""
-    from ..themensuche import MAX_TERMS, estimate
+def videos_suchen(ctx: RunContext[ChatDeps], thema: str, suchbegriffe: list[Suchbegriff], bestaetigt: bool = False,
+                  tage: int = 90, min_kommentare: int = 20) -> dict:
+    """Sucht bei YouTube Videos zu einem Thema: höchstens tage Tage alt (Vorgabe 90), 4 bis 60 Minuten, ab
+    min_kommentare Kommentaren (Vorgabe 20), das Thema als Hauptthema, englisch oder deutsch, ein Video je Kanal.
+    Jeder Suchbegriff kostet 100 Einheiten; heute schon gesuchte Begriffe mit gleichem Zeitraum kosten nichts, eine
+    andere Kommentar-Schwelle also auch nicht. Kostet die Suche etwas, kommt ohne bestaetigt nur der
+    Kostenvoranschlag; bestaetigt=true erst nach Zustimmung des Nutzers. Kostenlose Suchen laufen sofort.
+    groesster_verlust nennt den Schritt des Trichters, an dem die meisten Videos wegfielen."""
+    from ..themensuche import MAX_TERMS, Criteria, estimate
 
     terms = [SearchTerm(text=b.text, language=b.sprache) for b in suchbegriffe]
     if not terms or len(terms) > MAX_TERMS:
         return {"fehler": f"Ein bis {MAX_TERMS} Suchbegriffe angeben."}
+    if not (1 <= tage <= 365 and 0 <= min_kommentare <= 10_000):
+        return {"fehler": "tage muss zwischen 1 und 365 liegen, min_kommentare zwischen 0 und 10000."}
+    criteria = Criteria(days=tage, min_comments=min_kommentare)
     guard = LimitGuard(ctx.deps.store, ctx.deps.settings)
-    est = estimate(guard, terms)
-    if not bestaetigt:
+    est = estimate(guard, terms, criteria)
+    if not bestaetigt and est["einheiten"] > 0:  # kostenlos (heute schon gesucht) läuft ohne Rückfrage
         return {"gesucht": False, "kostenvoranschlag": est,
                 "hinweis": "Nenne dem Nutzer die Einheiten und frage, ob gesucht werden soll."}
     if not est["passt_ins_budget"]:
@@ -289,10 +309,11 @@ def videos_suchen(ctx: RunContext[ChatDeps], thema: str, suchbegriffe: list[Such
     if not ctx.deps.suche:
         return {"gesucht": False, "grund": "Die Themensuche ist hier nicht eingerichtet."}
     try:
-        r = ctx.deps.suche(thema, terms)
+        r = ctx.deps.suche(thema, terms, criteria)
     except Exception as e:  # noqa: BLE001 - der Grund geht an den Nutzer
         return {"gesucht": False, "grund": str(e)[:300]}
     return {"gesucht": True, "verbrauchte_einheiten": r.units, "trichter": r.funnel,
+            "groesster_verlust": biggest_drop(r.funnel),
             "videos": [{"adresse": f"https://www.youtube.com/watch?v={v.id}", "titel": v.title, "kanal": v.channel,
                         "kommentare": v.comment_count, "kommentare_pro_tag": v.comments_per_day,
                         "kommentare_je_1000_aufrufe": v.comments_per_1000_views, "alter_tage": round(v.age_days),

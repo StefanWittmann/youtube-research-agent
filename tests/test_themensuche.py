@@ -253,8 +253,8 @@ def test_chat_nennt_erst_die_kosten(store):
 def test_chat_sucht_nach_bestaetigung(store):
     seen = []
 
-    def suche(topic, terms):
-        seen.append((topic, terms))
+    def suche(topic, terms, criteria):
+        seen.append((topic, terms, criteria))
         v = themensuche.found("haupt000001", make_item("haupt000001", title="Vergleich"), ["en: x"], NOW)
         v = v.model_copy(update={"relevance": Relevance.JA, "factual": True, "spoken_language": "en", "reason": "r"})
         return SimpleNamespace(units=101, funnel={"Treffer": 1}, selected=[v])
@@ -274,3 +274,35 @@ def test_chat_sucht_nicht_waehrend_eines_auftrags(store):
 def test_chat_grenzen(store):
     out = chat.videos_suchen(ctx(store), "RAG", [], bestaetigt=True)
     assert "fehler" in out
+
+
+def test_chat_kriterien(store):
+    seen = []
+
+    def suche(topic, terms, criteria):
+        seen.append(criteria)
+        return SimpleNamespace(units=0, funnel={}, selected=[])
+
+    chat.videos_suchen(ctx(store, suche=suche), "RAG", BEGRIFFE, bestaetigt=True, min_kommentare=5)
+    assert seen[0] == themensuche.Criteria(days=90, min_comments=5)
+    assert "fehler" in chat.videos_suchen(ctx(store, suche=suche), "RAG", BEGRIFFE, bestaetigt=True, tage=0)
+    out = chat.videos_suchen(ctx(store), "RAG", BEGRIFFE, tage=180)
+    assert out["kostenvoranschlag"]["einheiten"] == 101  # anderer Zeitraum ist eine neue Suche
+
+
+def test_chat_kostenlos_ohne_rueckfrage(store):
+    calls = []
+    suche = lambda *a: calls.append(a) or SimpleNamespace(units=0, funnel={}, selected=[])  # noqa: E731
+    g = guard(store)
+    for t in BEGRIFFE:  # Suche schon abgelegt: kostet nichts
+        from ytagent.youtube import search as yt
+        yt.search_file(g, SearchTerm(text=t.text, language=t.sprache), 90).write_text('{"items": []}')
+    out = chat.videos_suchen(ctx(store, suche=suche), "RAG", BEGRIFFE, min_kommentare=5)
+    assert out["gesucht"] is True and len(calls) == 1
+
+
+def test_groesster_verlust():
+    f = {"Treffer": 150, "verschiedene Videos": 112, "höchstens 90 Tage alt": 112, "4 bis 60 Minuten": 26,
+         "ab 20 Kommentaren": 2, "vom Modell nicht beurteilt": 0, "Hauptthema (ja)": 1}
+    assert chat.biggest_drop(f) == {"schritt": "4 bis 60 Minuten", "vorher": 112, "nachher": 26, "weggefallen": 86}
+    assert chat.biggest_drop({"Treffer": 0, "verschiedene Videos": 0}) is None
