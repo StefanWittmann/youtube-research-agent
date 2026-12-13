@@ -68,6 +68,7 @@ class CommentState(BaseModel):
     pages: int = 0
     complete: bool = False
     disabled: bool = False  # Kommentare am Video abgeschaltet
+    refreshed_at: datetime | None = None  # zuletzt nachgeladen (refresh_comments); None = nur einmal abgeholt
 
 
 class Category(StrEnum):

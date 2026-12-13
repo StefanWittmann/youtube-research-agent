@@ -293,7 +293,8 @@ def test_chat_kriterien(store):
 def test_chat_kostenlos_ohne_rueckfrage(store):
     calls = []
     suche = lambda *a: calls.append(a) or SimpleNamespace(units=0, funnel={}, selected=[])  # noqa: E731
-    g = guard(store)
+    # Dieselbe Uhr wie das Chat-Werkzeug (echte Zeit); mit der festen Test-Uhr läge die Datei unter einem anderen Tag.
+    g = LimitGuard(store, Settings(data_dir=store.root, youtube_api_key=KEY))
     for t in BEGRIFFE:  # Suche schon abgelegt: kostet nichts
         from ytagent.youtube import search as yt
         yt.search_file(g, SearchTerm(text=t.text, language=t.sprache), 90).write_text('{"items": []}')
