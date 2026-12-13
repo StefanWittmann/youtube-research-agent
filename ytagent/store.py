@@ -101,7 +101,14 @@ class Store:
         self._save(s.video_id, "summary.json", s)
 
     def load_analysis(self, vid: str) -> Analysis | None:
-        return self._load(vid, "analysis.json", Analysis)
+        """Die Analyse; Zitattexte kommen frisch und vollständig aus den Kommentaren. Ältere analysis.json haben
+        auf 500 Zeichen gekürzte Zitate gespeichert, so braucht es dafür keinen neuen Modell-Lauf."""
+        a = self._load(vid, "analysis.json", Analysis)
+        if a is None:
+            return None
+        from .stats import full_quotes  # stats importiert die Ablage
+
+        return full_quotes(a, self.load_comments(vid))
 
     def save_analysis(self, a: Analysis) -> None:
         self._save(a.video_id, "analysis.json", a)
