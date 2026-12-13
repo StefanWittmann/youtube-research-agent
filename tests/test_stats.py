@@ -137,7 +137,7 @@ def test_zaehlungen():
     assert sum(cc.total for cc in stats.by_category) + stats.unlabeled == stats.comments_total
 
 
-def test_zitate_reihenfolge_und_kuerzung():
+def test_zitate_reihenfolge_und_volle_laenge():
     comments = [
         comment("neu", "gleich viele Likes, neuer", likes=5, minutes=10),
         comment("alt", "gleich viele Likes, älter", likes=5, minutes=1),
@@ -150,7 +150,7 @@ def test_zitate_reihenfolge_und_kuerzung():
 
     assert [q.comment_id for q in stats.top_questions] == ["top", "alt", "neu", "zeilen", "antwort"]
     top = stats.top_questions[0]
-    assert len(top.text) == 500
+    assert top.text == "x" * 600  # nicht gekürzt
     assert top.likes == 9
     assert top.url == f"https://www.youtube.com/watch?v={VID}&lc=top"
     assert stats.top_questions[3].text == "erste Zeile zweite Zeile"
@@ -364,3 +364,19 @@ def test_bericht_mit_leerer_analyse():
     text = render_report(VIDEO, stats, analysis=alles)
     assert "## Offene Fragen\n\nDas Video beantwortet alle Themen, zu denen gefragt wurde.\n" in text
     assert "- **Kosten** (1 Frage): Steht im Video." in text
+
+
+def test_analyse_zitate_kommen_vollstaendig_aus_der_ablage(tmp_path):
+    from ytagent.store import Store
+
+    store = Store(tmp_path)
+    lang = "Ein langer Beitrag, " * 40  # über die frühere Grenze von 500 Zeichen
+    store.append_comments(VID, [comment("f1", f"@Zuschauer {lang}", likes=3), comment("f2", "kurz", likes=1)])
+    gekuerzt = _thema("Thema", ["f1", "f2", "weg"], 3)
+    gekuerzt.quotes[0].text = lang[:499] + "…"
+    store.save_analysis(Analysis(video_id=VID, question_topics=[gekuerzt], created_at=datetime(2026, 12, 13, tzinfo=timezone.utc)))
+
+    quotes = store.load_analysis(VID).question_topics[0].quotes
+    assert quotes[0].text == lang.strip()  # vollständig, Erwähnung entfernt
+    assert quotes[1].text == "kurz"
+    assert quotes[2].text == "Zitat weg"  # nicht mehr in der Ablage: gespeicherter Text bleibt

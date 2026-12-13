@@ -5,10 +5,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from .rules import author_names, extract_links, strip_mentions
-from .schemas import Category, CategoryCount, Comment, Label, Quote, Video, VideoStats
+from .schemas import Analysis, Category, CategoryCount, Comment, Label, Quote, Video, VideoStats
 from .store import comment_url
 
-QUOTE_MAX = 500  # Zeichen je Zitat
 _NO_LINKS = {Category.KANAL, Category.LEER, Category.SPAM, Category.DANK_LOB}
 
 
@@ -17,9 +16,19 @@ def _one_line(text: str) -> str:
 
 
 def _quote_text(text: str, names: frozenset[str] = frozenset()) -> str:
-    """Eine Zeile, ohne Erwähnungen (keine Namen im Bericht), höchstens QUOTE_MAX Zeichen."""
-    t = _one_line(strip_mentions(text, names))
-    return t if len(t) <= QUOTE_MAX else t[: QUOTE_MAX - 1].rstrip() + "…"
+    """Eine Zeile, ohne Erwähnungen (keine Namen im Bericht). Vollständig: der Besitzer will ganze Kommentare lesen."""
+    return _one_line(strip_mentions(text, names))
+
+
+def full_quotes(analysis: Analysis, comments: list[Comment]) -> Analysis:
+    """Setzt in jedem Zitat der Analyse den Text frisch aus dem Kommentar (vollständig, ohne Erwähnungen).
+    Ein Kommentar, der nicht mehr in der Ablage liegt, behält seinen gespeicherten Text."""
+    by_id, names = {c.id: c for c in comments}, author_names(comments)
+    for t in analysis.question_topics + analysis.wish_topics:
+        for q in t.quotes:
+            if c := by_id.get(q.comment_id):
+                q.text = _quote_text(c.text, names)
+    return analysis
 
 
 def _top_quotes(
