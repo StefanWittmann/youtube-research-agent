@@ -268,3 +268,19 @@ def test_chat_fragt_nach_gesendeter_mail_nicht_noch_einmal_zum_selben_video(stor
     prompts, out = run_chat(store, ["Werte das Video aus", "j", "Und noch einmal", "/ende"], sent)
     assert sent == [VID] and "".join(prompts).count("senden? [j/N]") == 1
     assert "Auftrag 2 ist fertig" in prompts[3]  # der zweite Auftrag wird nur gemeldet
+
+
+def test_mail_ohne_kommentare_braucht_die_zusammenfassung(store, tmp_path):
+    from datetime import UTC, datetime
+
+    from ytagent.schemas import Summary
+    from ytagent.store import Store
+
+    leer = Store(tmp_path / "leer")
+    video = store.load_video(VID)
+    leer.save_video(video)
+    with pytest.raises(mail.MailError, match="weder Kommentare noch eine Zusammenfassung"):
+        mail.build(leer, VID, settings(leer))
+    leer.save_summary(Summary(video_id=VID, summary="Worum es geht.", key_points=["Punkt"], created_at=datetime.now(UTC)))
+    text = mail.build(leer, VID, settings(leer)).get_body("plain").get_content()
+    assert "0 Kommentare" in text and "Worum es geht." in text and "Es gibt keine Kommentare." in text
