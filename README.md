@@ -64,6 +64,9 @@ cp .env.example .env                                         # dann YOUTUBE_API_
 uv run ytagent run "https://www.youtube.com/watch?v=<id>"   # holen, per Code einordnen, Bericht schreiben
 uv run ytagent run <id> --summary --model                    # dazu Zusammenfassung, Filter- und Analyse-Agent
 uv run ytagent run <id> --model --nachladen                  # Tage später: neue Kommentare und Likes holen, neu auswerten
+uv run ytagent eigen <id>                                    # eigenes Video in die Liste für das tägliche Laden eintragen
+uv run ytagent eigene --ja                                   # eigene Videos laden und nachladen (ohne Modell, ohne Mail)
+uv run ytagent eigene --auswerten                            # nur wo es neue Kommentare gibt: Modell, Bericht, Mail
 uv run ytagent limits                                        # Tagesbudget und Neuverbindungen
 uv run pytest -q                                             # alle Tests, ohne Netz und ohne Modell
 ```

@@ -271,6 +271,88 @@ def cmd_kanal(store: Store, settings: Settings, a: argparse.Namespace, session=N
         raise SystemExit(1)
 
 
+def cmd_eigen(store: Store, a: argparse.Namespace) -> None:
+    """Trägt eigene Videos in die Liste ein oder nimmt sie heraus. Ohne Netz; geladen wird mit `ytagent eigene`."""
+    from . import eigene
+
+    for text in a.urls:
+        vid = video_id(text)
+        if a.entfernen:
+            print(f"{'Aus der Liste genommen' if eigene.remove(store, vid) else 'Stand nicht in der Liste'}: {vid}")
+        else:
+            print(f"{'Eingetragen' if eigene.add(store, vid) else 'Schon in der Liste'}: {vid}")
+    print(f"Eigene Videos in der Liste: {len(eigene.load(store))}. Laden und nachladen: `ytagent eigene`.")
+
+
+def cmd_eigene(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None) -> None:
+    """Eigene Videos laden und nachladen, getrennt vom Nachtlauf.
+
+    Ohne Schalter: jedes Video der Liste abholen (beim ersten Mal) oder Kommentare nachladen, per Code einordnen und
+    den Bericht neu schreiben. Kein Modell, keine Mail. Gibt es neue Kommentare oder fehlt die Zusammenfassung, wird
+    das Video zur Auswertung vorgemerkt.
+    --offen: nur melden, ob eine Auswertung aussteht (Rückgabe 0 = ja, 1 = nein), für den Zeitplan.
+    --auswerten: die vorgemerkten Videos mit dem Modell zusammenfassen, einordnen, analysieren; Mail wie bei `run`."""
+    from datetime import UTC, datetime
+
+    from . import eigene
+
+    videos = eigene.load(store)
+    if not videos:
+        raise SystemExit("Die Liste der eigenen Videos ist leer: zuerst `ytagent eigen <url>`.")
+    if a.offen:
+        offen = eigene.pending(store)
+        print(f"Auswertung steht aus bei: {', '.join(offen)}" if offen else "Keine Auswertung offen.")
+        raise SystemExit(0 if offen else 1)
+    if a.auswerten:
+        offen = eigene.pending(store)
+        if not offen:
+            print("Keine Auswertung offen.")
+            return
+        for vid in offen:
+            print(f"--- {vid}")
+            b = argparse.Namespace(**{**vars(a), "model": True, "force": False})
+            if not store.load_summary(vid):
+                cmd_summary(vid, store, settings, b)
+            cmd_filter(vid, store, settings, b)
+            cmd_analyze(vid, store, settings, argparse.Namespace(**{**vars(b), "force": True}))
+            cmd_report(vid, store, settings, b)
+            mail_after_run(vid, store, settings, b, ask=ask, tty=tty)
+            eigene.mark(store, vid, auswerten=False)
+        return
+    guard = _guard(store, settings)
+    fertig = [v["id"] for v in videos if store.load_video(v["id"]) and store.load_comment_state(v["id"]).complete]
+    kosten = sum(estimate_refresh(store.load_video(vid)) for vid in fertig)
+    st = guard.status()
+    print(f"Eigene Videos: {len(videos)}, davon {len(videos) - len(fertig)} noch abzuholen. Nachladen kostet etwa "
+          f"{kosten} Einheiten (heute verbraucht {st['used']} von {st['limit']}, Halt bei {st['stop_at']}).")
+    tty = sys.stdin.isatty() if tty is None else tty
+    if not a.ja:
+        if not tty:
+            raise SystemExit("Ohne Terminal lädt der Befehl nur mit --ja.")
+        if ask("Eigene Videos laden und nachladen? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            raise SystemExit("Nicht geladen.")
+    b = argparse.Namespace(**{**vars(a), "model": False, "force": False})
+    for vid in [v["id"] for v in videos]:
+        print(f"--- {vid}")
+        neu = 0
+        if vid in fertig:
+            r = refresh_comments(vid, store, guard)
+            neu = r.new
+            print(f"Kommentare: vorher {r.before}, jetzt {r.after}. Neu: {r.new}, geändert: {r.changed}. "
+                  f"Verbraucht: {r.units} Einheiten.")
+        else:
+            cmd_fetch(vid, store, settings, b)
+        cmd_filter(vid, store, settings, b)
+        cmd_report(vid, store, settings, b)
+        felder = {"geladen": datetime.now(UTC).isoformat(timespec="seconds")}
+        if neu or not store.load_summary(vid):
+            felder["auswerten"] = True
+        eigene.mark(store, vid, **felder)
+    offen = eigene.pending(store)
+    print(f"Auswertung mit dem Modell steht aus bei: {', '.join(offen)} (`ytagent eigene --auswerten`)." if offen
+          else "Nichts Neues auszuwerten.")
+
+
 def cmd_nacht(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None,
               probe=None, smtp=None) -> None:
     """Nachtlauf: Beobachtung, Top-Themen auswerten, Übersicht; mailt ohne Terminal nach MAIL_AUTO."""
@@ -414,6 +496,15 @@ def main() -> None:
     n.add_argument("--mail", action="store_true", help="Übersicht ohne Rückfrage mailen")
     n.add_argument("--no-mail", action="store_true", help="nicht mailen und nicht fragen")
     n.add_argument("--erneut", action="store_true", help="auch wenn es für diesen Tag schon eine Übersicht gibt")
+    e = sub.add_parser("eigen", help="eigene Videos in die Liste für das tägliche Laden eintragen (ohne Netz)")
+    e.add_argument("urls", nargs="+", help="YouTube-Adressen oder Video-IDs")
+    e.add_argument("--entfernen", action="store_true", help="aus der Liste nehmen (die Daten bleiben in der Ablage)")
+    o = sub.add_parser("eigene", help="eigene Videos laden und nachladen; mit --auswerten das Modell auf Neues ansetzen")
+    o.add_argument("--ja", action="store_true", help="ohne Rückfrage laden (für den Zeitplan)")
+    o.add_argument("--offen", action="store_true", help="nur melden, ob eine Auswertung aussteht (Rückgabe 0 = ja)")
+    o.add_argument("--auswerten", action="store_true", help="vorgemerkte Videos mit dem Modell auswerten (ruft das Modell)")
+    o.add_argument("--mail", action="store_true", help="Bericht nach der Auswertung ohne Rückfrage mailen")
+    o.add_argument("--no-mail", action="store_true", help="nicht mailen und nicht fragen")
     g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
     g.add_argument("teil", choices=["einstellen", "pruefen"])
     s = sub.add_parser("serve", help="Backend starten (FastAPI, Chat OpenAI-kompatibel unter /v1)")
@@ -441,6 +532,10 @@ def main() -> None:
             return cmd_kanal(store, settings, a)
         if a.cmd == "nacht":
             return cmd_nacht(store, settings, a)
+        if a.cmd == "eigen":
+            return cmd_eigen(store, a)
+        if a.cmd == "eigene":
+            return cmd_eigene(store, settings, a)
         COMMANDS[a.cmd](video_id(a.url), store, settings, a)
     except QuotaStop as e:
         raise SystemExit(f"Angehalten, eigene Budget-Schwelle erreicht: {e}")
