@@ -63,6 +63,7 @@ uv sync
 cp .env.example .env                                         # dann YOUTUBE_API_KEY und Modell eintragen
 uv run ytagent run "https://www.youtube.com/watch?v=<id>"   # holen, per Code einordnen, Bericht schreiben
 uv run ytagent run <id> --summary --model                    # dazu Zusammenfassung, Filter- und Analyse-Agent
+uv run ytagent run <id> --model --nachladen                  # Tage später: neue Kommentare und Likes holen, neu auswerten
 uv run ytagent limits                                        # Tagesbudget und Neuverbindungen
 uv run pytest -q                                             # alle Tests, ohne Netz und ohne Modell
 ```

@@ -15,7 +15,7 @@ from .report import render_report  # noqa: E402
 from .rules import code_labels, needs_model  # noqa: E402
 from .stats import compute_stats  # noqa: E402
 from .store import Store, video_id  # noqa: E402
-from .youtube.comments import estimate_units, fetch_comments  # noqa: E402
+from .youtube.comments import estimate_refresh, estimate_units, fetch_comments, refresh_comments  # noqa: E402
 from .youtube.limits import IpBlocked, LimitGuard, QuotaExceeded, QuotaStop  # noqa: E402
 from .youtube.meta import fetch_video  # noqa: E402
 from .youtube.transcript import fetch_transcript  # noqa: E402
@@ -102,13 +102,43 @@ def cmd_report(vid: str, store: Store, settings: Settings, a: argparse.Namespace
     print(f"Statistik: {store.path(vid, 'stats.json')}\nBericht:   {path}")
 
 
+def cmd_nachladen(vid: str, store: Store, settings: Settings, a: argparse.Namespace,
+                  ask=input, tty: bool | None = None) -> bool:
+    """Kommentare eines schon abgeholten Videos neu holen (neue Kommentare, neue Likes). Nennt die Kosten und fragt
+    am Terminal; ohne Terminal nur mit --ja. Rückgabe: ob sich etwas geändert hat."""
+    video = store.load_video(vid)
+    if not video or not store.load_comment_state(vid).complete:
+        raise SystemExit("Das Video ist noch nicht vollständig abgeholt: zuerst `ytagent fetch` oder `ytagent run`.")
+    guard = _guard(store, settings)
+    st = guard.status()
+    print(f"Nachladen: etwa {estimate_refresh(video)} Einheiten für {video.comment_count} Kommentare (Stand "
+          f"{video.fetched_at:%d.%m.%Y}; heute verbraucht {st['used']} von {st['limit']}, Halt bei {st['stop_at']}).")
+    tty = sys.stdin.isatty() if tty is None else tty
+    if not a.ja:
+        if not tty:
+            raise SystemExit("Ohne Terminal lädt der Befehl nur mit --ja nach.")
+        if ask("Kommentare nachladen? [j/N] ").strip().lower() not in ("j", "ja", "y", "yes"):
+            raise SystemExit("Nicht nachgeladen.")
+    r = refresh_comments(vid, store, guard)
+    print(f"Kommentare: vorher {r.before}, jetzt {r.after} in der Ablage (API meldet {r.api_count}). "
+          f"Neu: {r.new}, geändert (Likes, Antworten, Text): {r.changed}, nicht mehr geliefert: {r.missing}. "
+          f"Verbraucht: {r.units} Einheiten.")
+    if r.disabled:
+        print("Kommentare sind am Video inzwischen abgeschaltet; die Ablage bleibt, wie sie war.")
+    return r.any_change
+
+
 def cmd_run(vid: str, store: Store, settings: Settings, a: argparse.Namespace) -> None:
+    changed = False
+    if getattr(a, "nachladen", False) and store.load_comment_state(vid).complete:
+        changed = cmd_nachladen(vid, store, settings, a)
     cmd_fetch(vid, store, settings, a)
     if a.summary:
         cmd_summary(vid, store, settings, a)
     cmd_filter(vid, store, settings, a)
     if a.model:
-        cmd_analyze(vid, store, settings, a)
+        # Die Analyse merkt neue Labels und Likes nicht von selbst: nach einer Änderung neu rechnen.
+        cmd_analyze(vid, store, settings, argparse.Namespace(**{**vars(a), "force": a.force or changed}))
     cmd_report(vid, store, settings, a)
     mail_after_run(vid, store, settings, a)
 
@@ -334,7 +364,7 @@ def cmd_chat(a: argparse.Namespace) -> None:
 
 
 COMMANDS = {"fetch": cmd_fetch, "summary": cmd_summary, "filter": cmd_filter, "analyze": cmd_analyze,
-            "report": cmd_report, "run": cmd_run, "mail": cmd_mail}
+            "report": cmd_report, "run": cmd_run, "mail": cmd_mail, "nachladen": cmd_nachladen}
 
 
 def main() -> None:
@@ -346,7 +376,8 @@ def main() -> None:
              "analyze": "Fragen und Themenwünsche zu Themen bündeln, offene Fragen finden (ruft das Modell)",
              "report": "Statistik rechnen und Bericht schreiben",
              "run": "fetch, filter, report; mit --summary und --model auch die Modell-Schritte; fragt am Ende nach der Mail",
-             "mail": "Bericht aus der Ablage per E-Mail an MAIL_TO senden"}
+             "mail": "Bericht aus der Ablage per E-Mail an MAIL_TO senden",
+             "nachladen": "Kommentare eines abgeholten Videos neu holen: neue Kommentare und Likes (Kosten wie beim Abholen, fragt)"}
     for name, text in helps.items():
         p = sub.add_parser(name, help=text)
         p.add_argument("url", help="YouTube-Adresse oder Video-ID")
@@ -355,6 +386,9 @@ def main() -> None:
             p.add_argument("--summary", action="store_true", help="auch zusammenfassen (ruft das Modell)")
             p.add_argument("--mail", action="store_true", help="Bericht am Ende ohne Rückfrage per E-Mail senden")
             p.add_argument("--no-mail", action="store_true", help="Bericht nicht senden und nicht fragen")
+            p.add_argument("--nachladen", action="store_true", help="vorher Kommentare neu holen (neue Kommentare, Likes); fragt")
+        if name in ("run", "nachladen"):
+            p.add_argument("--ja", action="store_true", help="Nachladen ohne Rückfrage")
         if name in ("run", "filter"):
             p.add_argument("--model", action="store_true", help="übrige Kommentare vom Filter-Agenten einordnen lassen; bei run auch die Analyse")
     sub.add_parser("limits", help="Stand von Tagesbudget, Sperren und Neuverbindungen")
