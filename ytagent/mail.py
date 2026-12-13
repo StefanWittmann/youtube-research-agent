@@ -146,8 +146,8 @@ def build(store: Store, vid: str, settings: Settings) -> EmailMessage:
     """Die Mail zu einem Video: der Bericht als HTML, davor die wichtigsten Zahlen aus Code. Für Programme ohne
     HTML liegt derselbe Bericht als reiner Text bei. Kein Anhang."""
     video, comments = store.load_video(vid), store.load_comments(vid)
-    if not video or not comments:
-        raise MailError("Zu diesem Video liegen noch keine Kommentare in der Ablage.")
+    if not video or not (comments or store.load_summary(vid)):  # ohne Kommentare trägt die Zusammenfassung den Bericht
+        raise MailError("Zu diesem Video liegen weder Kommentare noch eine Zusammenfassung in der Ablage.")
     stats = compute_stats(video, comments, store.load_labels(vid))
     report = render_report(video, stats, store.load_summary(vid), store.load_analysis(vid))
     by = {c.category: c.total for c in stats.by_category}
