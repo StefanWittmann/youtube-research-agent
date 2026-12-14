@@ -284,17 +284,19 @@ def cmd_eigen(store: Store, a: argparse.Namespace) -> None:
     print(f"Eigene Videos in der Liste: {len(eigene.load(store))}. Laden und nachladen: `ytagent eigene`.")
 
 
-def cmd_eigene(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None) -> None:
+def cmd_eigene(store: Store, settings: Settings, a: argparse.Namespace, ask=input, tty: bool | None = None,
+               smtp=None) -> None:
     """Eigene Videos laden und nachladen, getrennt vom Nachtlauf.
 
     Ohne Schalter: jedes Video der Liste abholen (beim ersten Mal) oder Kommentare nachladen, per Code einordnen und
-    den Bericht neu schreiben. Kein Modell, keine Mail. Gibt es neue Kommentare oder fehlt die Zusammenfassung, wird
-    das Video zur Auswertung vorgemerkt.
+    den Bericht neu schreiben. Kein Modell. Gibt es neue Kommentare oder fehlt die Zusammenfassung, wird das Video
+    zur Auswertung vorgemerkt. Am Ende geht der Stand (Aufrufe, Kommentare, Zuwachs) als kurze Mail raus, auch wenn
+    sich nichts getan hat: am Terminal nach Rückfrage, sonst nach MAIL_AUTO; --mail und --no-mail entscheiden fest.
     --offen: nur melden, ob eine Auswertung aussteht (Rückgabe 0 = ja, 1 = nein), für den Zeitplan.
     --auswerten: die vorgemerkten Videos mit dem Modell zusammenfassen, einordnen, analysieren; Mail wie bei `run`."""
     from datetime import UTC, datetime
 
-    from . import eigene
+    from . import eigene, mail
 
     videos = eigene.load(store)
     if not videos:
@@ -348,6 +350,25 @@ def cmd_eigene(store: Store, settings: Settings, a: argparse.Namespace, ask=inpu
         if neu or not store.load_summary(vid):
             felder["auswerten"] = True
         eigene.mark(store, vid, **felder)
+        video = store.load_video(vid)
+        if video:
+            eigene.note(store, vid, video.view_count, video.comment_count, datetime.now().date().isoformat())
+    subject, text, figures = eigene.stand(store)
+    print("\n" + subject)
+    if a.no_mail or not mail.ready(settings):
+        send = False
+    elif a.mail:
+        send = True
+    elif tty:
+        send = ask("Stand per Mail senden? [j/N] ").strip().lower() in ("j", "ja", "y", "yes")
+    else:
+        send = settings.mail_auto
+    if send:
+        try:
+            mail.send_digest(store, subject, text, figures, settings, smtp=smtp, log_id="eigene")
+            print("Stand gemailt.")
+        except mail.MailError as e:
+            print(f"Nicht gemailt: {e}")
     offen = eigene.pending(store)
     print(f"Auswertung mit dem Modell steht aus bei: {', '.join(offen)} (`ytagent eigene --auswerten`)." if offen
           else "Nichts Neues auszuwerten.")
@@ -503,7 +524,7 @@ def main() -> None:
     o.add_argument("--ja", action="store_true", help="ohne Rückfrage laden (für den Zeitplan)")
     o.add_argument("--offen", action="store_true", help="nur melden, ob eine Auswertung aussteht (Rückgabe 0 = ja)")
     o.add_argument("--auswerten", action="store_true", help="vorgemerkte Videos mit dem Modell auswerten (ruft das Modell)")
-    o.add_argument("--mail", action="store_true", help="Bericht nach der Auswertung ohne Rückfrage mailen")
+    o.add_argument("--mail", action="store_true", help="ohne Rückfrage mailen (Stand bzw. Bericht nach der Auswertung)")
     o.add_argument("--no-mail", action="store_true", help="nicht mailen und nicht fragen")
     g = sub.add_parser("goldcheck", help="Filter-Agenten am Prüfsatz messen (ruft das Modell)")
     g.add_argument("teil", choices=["einstellen", "pruefen"])

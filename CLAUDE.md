@@ -28,7 +28,7 @@ uv run ytagent serve [--host --port]          # FastAPI backend, default 127.0.0
 uv run ytagent chat [--url]                   # terminal chat against the backend (calls the model); /help shows example prompts
 uv run ytagent mail <url>                     # send the stored report by e-mail to MAIL_TO (leaves the process)
 uv run ytagent eigen <url> [...] [--entfernen]  # put the owner's own videos on the daily list (data/eigene.json); no network
-uv run ytagent eigene [--ja]                  # own videos: fetch new ones, refetch comments of the rest, code labels, report; no model, no mail
+uv run ytagent eigene [--ja]                  # own videos: fetch new ones, refetch comments of the rest, code labels, report, then a short status mail (views, comments, growth) per MAIL_AUTO; no model
 uv run ytagent eigene --offen                 # exit code 0 if a model evaluation is pending (new comments or no summary), else 1
 uv run ytagent eigene --auswerten             # evaluate the pending ones (calls the model); mail like `run`
 uv run ytagent limits                         # daily API budget, last block, reconnect state

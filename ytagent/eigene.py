@@ -52,3 +52,39 @@ def mark(store: Store, vid: str, **felder) -> None:
 def pending(store: Store) -> list[str]:
     """Videos, bei denen eine Auswertung mit dem Modell aussteht."""
     return [v["id"] for v in load(store) if v.get("auswerten")]
+
+
+def note(store: Store, vid: str, views: int, comments: int, day: str) -> None:
+    """Hält den Tagesstand eines Videos fest (ein Eintrag je Tag; ein zweiter Lauf am selben Tag ersetzt ihn)."""
+    videos = load(store)
+    for v in videos:
+        if v["id"] == vid:
+            rest = [e for e in v.get("verlauf", []) if e["tag"] != day]
+            v["verlauf"] = rest + [{"tag": day, "aufrufe": views, "kommentare": comments}]
+    _save(store, videos)
+
+
+def _delta(n: int) -> str:
+    return f"+{n}" if n > 0 else str(n) if n < 0 else "±0"
+
+
+def stand(store: Store) -> tuple[str, str, list[tuple[str, int]]]:
+    """Der Stand aller eigenen Videos: Betreff, Text und Zahlen-Kästen. Zuwachs gegen den Eintrag des Tages davor.
+    Alle Zahlen kommen aus den Metadaten in der Ablage."""
+    rows, views, comments, more = [], 0, 0, 0
+    for v in load(store):
+        video, log = store.load_video(v["id"]), v.get("verlauf", [])
+        if not video or not log:
+            continue
+        now, before = log[-1], log[-2] if len(log) > 1 else None
+        views, comments = views + now["aufrufe"], comments + now["kommentare"]
+        more += now["aufrufe"] - before["aufrufe"] if before else 0
+        since = f"seit {before['tag'][8:]}.{before['tag'][5:7]}." if before else "erster Stand"
+        rows.append(f"| [{video.title.replace('|', '/')}](https://www.youtube.com/watch?v={video.id}) | {now['aufrufe']} | "
+                    f"{_delta(now['aufrufe'] - before['aufrufe']) if before else '–'} | {now['kommentare']} | "
+                    f"{_delta(now['kommentare'] - before['kommentare']) if before else '–'} | {since} |")
+    text = "\n".join(["# Eigene Videos: Stand", "",
+                      "| Video | Aufrufe | Zuwachs | Kommentare | Zuwachs | Vergleich |", "|---|---|---|---|---|---|",
+                      *rows, ""])
+    subject = f"Eigene Videos: {views} Aufrufe ({_delta(more)}), {comments} Kommentare"
+    return subject, text, [("Videos", len(rows)), ("Aufrufe", views), ("Zuwachs Aufrufe", more), ("Kommentare", comments)]
