@@ -130,7 +130,7 @@ def test_stand_rechnet_zuwachs_gegen_den_vortag(store, guard):
     eigene.note(store, VID, 21, 2, "2026-12-14")  # zweiter Lauf am selben Tag ersetzt den Eintrag
     subject, text, figures = eigene.stand(store)
     assert subject == "Eigene Videos: 21 Aufrufe (+12), 2 Kommentare"
-    assert "| 21 | +12 | 2 | +2 | seit 13.12. |" in text
+    assert "21 Aufrufe (+12 seit 13.12.), 2 Kommentare (+2)" in text and "|---" not in text
     assert dict(figures) == {"Videos": 1, "Aufrufe": 21, "Zuwachs Aufrufe": 12, "Kommentare": 2}
     assert len(eigene.load(store)[0]["verlauf"]) == 2
 
