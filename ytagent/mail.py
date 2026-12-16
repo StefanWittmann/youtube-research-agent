@@ -116,14 +116,15 @@ def to_html(markdown: str) -> str:
 
 def _tiles(figures: list[tuple[str, int]]) -> str:
     """Die wichtigsten Zahlen als Reihe von Kästen; die Werte kommen aus stats.py."""
-    cell = ("padding:10px 14px;background:#f3f5f8;border:1px solid #e3e6ea;text-align:center;vertical-align:top")
-    tds = "".join(
-        f'<td style="{cell}"><div style="font-size:20px;font-weight:700;color:#111111">'
-        f'{f"{n:,}".replace(",", ".")}</div><div style="font-size:12px;color:#555b63">{html.escape(name)}</div></td>'
+    # Kästen als inline-block: auf schmalen Bildschirmen brechen sie in die nächste Zeile um, statt über den Rand
+    # zu laufen (eine Tabellenzeile tat das auf dem iPhone).
+    box = ("display:inline-block;box-sizing:border-box;min-width:120px;margin:0 6px 6px 0;padding:10px 14px;"
+           "background:#f3f5f8;border:1px solid #e3e6ea;text-align:center;vertical-align:top")
+    boxes = "".join(
+        f'<div style="{box}"><div style="font-size:20px;font-weight:700;color:#111111">'
+        f'{f"{n:,}".replace(",", ".")}</div><div style="font-size:12px;color:#555b63">{html.escape(name)}</div></div>'
         for name, n in figures)
-    return (f'<table role="presentation" cellspacing="0" cellpadding="0" '
-            f'style="border-collapse:separate;border-spacing:6px 0;margin:14px -6px 6px">'
-            f"<tr>{tds}</tr></table>")
+    return f'<div style="margin:14px 0 6px">{boxes}</div>'
 
 
 def _page(title: str, report: str, figures: list[tuple[str, int]]) -> str:

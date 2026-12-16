@@ -80,11 +80,15 @@ def stand(store: Store) -> tuple[str, str, list[tuple[str, int]]]:
         views, comments = views + now["aufrufe"], comments + now["kommentare"]
         more += now["aufrufe"] - before["aufrufe"] if before else 0
         since = f"seit {before['tag'][8:]}.{before['tag'][5:7]}." if before else "erster Stand"
-        rows.append(f"| [{video.title.replace('|', '/')}](https://www.youtube.com/watch?v={video.id}) | {now['aufrufe']} | "
-                    f"{_delta(now['aufrufe'] - before['aufrufe']) if before else '–'} | {now['kommentare']} | "
-                    f"{_delta(now['kommentare'] - before['kommentare']) if before else '–'} | {since} |")
-    text = "\n".join(["# Eigene Videos: Stand", "",
-                      "| Video | Aufrufe | Zuwachs | Kommentare | Zuwachs | Vergleich |", "|---|---|---|---|---|---|",
-                      *rows, ""])
+        # Eine Zeile je Video statt einer breiten Tabelle: auf dem Telefon wurde die Titelspalte unlesbar schmal.
+        views_txt = f"{now['aufrufe']} {'Aufruf' if now['aufrufe'] == 1 else 'Aufrufe'}"
+        comments_txt = f"{now['kommentare']} {'Kommentar' if now['kommentare'] == 1 else 'Kommentare'}"
+        if before:
+            views_txt += f" ({_delta(now['aufrufe'] - before['aufrufe'])} {since})"
+            comments_txt += f" ({_delta(now['kommentare'] - before['kommentare'])})"
+        else:
+            comments_txt += f" ({since})"
+        rows.append(f"- [{video.title}](https://www.youtube.com/watch?v={video.id}): {views_txt}, {comments_txt}")
+    text = "\n".join(["# Eigene Videos: Stand", "", *rows, ""])
     subject = f"Eigene Videos: {views} Aufrufe ({_delta(more)}), {comments} Kommentare"
     return subject, text, [("Videos", len(rows)), ("Aufrufe", views), ("Zuwachs Aufrufe", more), ("Kommentare", comments)]
